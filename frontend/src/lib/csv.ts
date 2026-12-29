@@ -21,15 +21,19 @@ export function workoutsToCsv(workouts: HistoryWorkout[]): string {
   return [HEADER, ...rows].join('\n')
 }
 
-/** Client-side CSV download (§7.8 may switch to the backend stream GET /api/export). */
-export function downloadCsv(filename: string, csv: string): void {
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+/** Trigger a browser download for an in-memory blob. */
+export function downloadBlob(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
   a.download = filename
   a.click()
   URL.revokeObjectURL(url)
+}
+
+/** Client-side CSV download (guest mode; logged-in export uses the backend stream). */
+export function downloadCsv(filename: string, csv: string): void {
+  downloadBlob(filename, new Blob([csv], { type: 'text/csv;charset=utf-8' }))
 }
 
 const EXPORT_HEADER =

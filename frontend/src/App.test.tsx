@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
-import { AppRoutes } from './App'
+import App, { AppRoutes } from './App'
 
 function renderAt(route: string) {
   return render(
@@ -65,5 +65,28 @@ describe('App shell', () => {
       'aria-current',
       'page',
     )
+  })
+})
+
+describe('auth guard (App)', () => {
+  it('redirects to the login screen when there is no token or guest mode', () => {
+    window.history.pushState({}, '', '/')
+    render(<App />)
+    expect(screen.getByRole('heading', { name: 'Log in' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Continue as guest' })).toBeInTheDocument()
+  })
+
+  it('lets guest mode into the app', () => {
+    localStorage.setItem('fitboii_guest', '1')
+    window.history.pushState({}, '', '/')
+    render(<App />)
+    expect(screen.getByLabelText('Workout name')).toBeInTheDocument()
+  })
+
+  it('lets a stored token into the app', () => {
+    localStorage.setItem('fitboii_token', 'tok')
+    window.history.pushState({}, '', '/')
+    render(<App />)
+    expect(screen.getByLabelText('Workout name')).toBeInTheDocument()
   })
 })

@@ -1,11 +1,13 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ReactNode } from 'react'
+import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AccountScreen } from './AccountScreen'
 import * as api from '@/lib/api'
-import { downloadCsv } from '@/lib/csv'
+import { AuthProvider } from '@/lib/auth-provider'
 import { SettingsProvider } from '@/lib/settings'
-import type { DailyMetric, HistoryExercise, HistoryWorkout, InviteLink, WorkoutSet } from '@/lib/types'
+import type { InviteLink } from '@/lib/types'
 import { daysAgoISO } from '@/lib/progress'
 import { toISODate } from '@/lib/workout-utils'
 
@@ -23,54 +25,20 @@ vi.mock('@/lib/api', () => ({
   createInvite: vi.fn(),
   getSettings: vi.fn(),
   saveSettings: vi.fn(),
+  exportCsv: vi.fn(),
+  login: vi.fn(),
+  register: vi.fn(),
 }))
 
-vi.mock('@/lib/csv', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/csv')>()
-  return { ...actual, downloadCsv: vi.fn() }
-})
-
 const mockedApi = vi.mocked(api)
-const mockedDownload = vi.mocked(downloadCsv)
+
+/** AccountScreen uses useNavigate, so tests must render inside a router. */
+function renderScreen(ui: ReactNode) {
+  return render(<MemoryRouter>{ui}</MemoryRouter>)
+}
 
 function now(): Date {
   return new Date()
-}
-
-function set(id: string, reps: number, kg: number): WorkoutSet {
-  return { id, reps, weight_kg: kg, rir: null, rest_s: 90 }
-}
-
-function he(id: string, name: string, sets: WorkoutSet[]): HistoryExercise {
-  return {
-    id,
-    exercise: {
-      id,
-      name,
-      description: '',
-      muscle_group: null,
-      equipment: null,
-      type: null,
-      level: null,
-    },
-    sets,
-  }
-}
-
-function w(id: string, daysAgo: number, exercises: HistoryExercise[]): HistoryWorkout {
-  return { id, name: id, date: daysAgoISO(daysAgo, now()), exercises }
-}
-
-function metric(daysAgo: number, kg: number | null): DailyMetric {
-  return {
-    date: daysAgoISO(daysAgo, now()),
-    bodyweight_kg: kg,
-    sleep_h: null,
-    calories: null,
-    protein_g: null,
-    recovery: null,
-    notes: '',
-  }
 }
 
 const ACCOUNT = {
@@ -97,19 +65,10 @@ const INVITES: InviteLink[] = [
   },
 ]
 
-const WORKOUTS: HistoryWorkout[] = [
-  w('recent', 5, [he('h1', 'Bench press', [set('s1', 8, 80)])]),
-  w('old', 100, [he('h2', 'Deadlift', [set('s2', 5, 140)])]),
-]
-
-const METRICS: DailyMetric[] = [metric(3, 82.5)]
-
 beforeEach(() => {
   vi.clearAllMocks()
   mockedApi.getAccount.mockResolvedValue(ACCOUNT)
   mockedApi.listInvites.mockResolvedValue(INVITES)
-  mockedApi.listWorkouts.mockResolvedValue(WORKOUTS)
-  mockedApi.listDailyMetrics.mockResolvedValue(METRICS)
   mockedApi.changePassword.mockResolvedValue(undefined)
   mockedApi.createInvite.mockResolvedValue({
     id: 'i3',
@@ -120,11 +79,12 @@ beforeEach(() => {
   })
   mockedApi.getSettings.mockResolvedValue({ units: 'kg', defaultRestS: 90, weeklyGoal: 3 })
   mockedApi.saveSettings.mockResolvedValue(undefined)
+  mockedApi.exportCsv.mockResolvedValue(undefined)
 })
 
-describe('AccountScreen', () => {
+describe('AccountScreen (logged in)', () => {
   it('renders account info with the Admin role badge and invite statuses', async () => {
-    render(<AccountScreen />)
+    renderScreen(<AccountScreen />)
     expect(await screen.findByText('tjard@example.com')).toBeInTheDocument()
     expect(screen.getByText('Tjard')).toBeInTheDocument()
     expect(screen.getByText('Admin')).toBeInTheDocument()
@@ -135,7 +95,7 @@ describe('AccountScreen', () => {
 
   it('validates the new password length before calling the api', async () => {
     const user = userEvent.setup()
-    render(<AccountScreen />)
+    renderScreen(<AccountScreen />)
     await screen.findByText('tjard@example.com')
 
     await user.click(screen.getByRole('button', { name: 'Change password' }))
@@ -151,7 +111,7 @@ describe('AccountScreen', () => {
 
   it('changes the password via the api and confirms', async () => {
     const user = userEvent.setup()
-    render(<AccountScreen />)
+    renderScreen(<AccountScreen />)
     await screen.findByText('tjard@example.com')
 
     await user.click(screen.getByRole('button', { name: 'Change password' }))
@@ -171,7 +131,7 @@ describe('AccountScreen', () => {
       value: { writeText },
       configurable: true,
     })
-    render(<AccountScreen />)
+    renderScreen(<AccountScreen />)
     await screen.findByText('tjard@example.com')
 
     await user.click(screen.getByRole('button', { name: 'Create invite' }))
@@ -187,7 +147,7 @@ describe('AccountScreen', () => {
   it('loads settings into the form and saves them via the api', async () => {
     mockedApi.getSettings.mockResolvedValue({ units: 'kg', defaultRestS: 100, weeklyGoal: 4 })
     const user = userEvent.setup()
-    render(
+    renderScreen(
       <SettingsProvider>
         <AccountScreen />
       </SettingsProvider>,
@@ -213,37 +173,60 @@ describe('AccountScreen', () => {
     })
   })
 
-  it('exports the default 3-month range as a combined CSV', async () => {
+  it('exports the default 3-month range via the api', async () => {
     const user = userEvent.setup()
-    render(<AccountScreen />)
+    renderScreen(<AccountScreen />)
     await screen.findByText('tjard@example.com')
 
     expect(screen.getByLabelText('Export from')).toHaveValue(daysAgoISO(90, now()))
     expect(screen.getByLabelText('Export to')).toHaveValue(toISODate(now()))
 
     await user.click(screen.getByRole('button', { name: '⬇ Export CSV' }))
-    expect(mockedDownload).toHaveBeenCalledTimes(1)
-    const [filename, csv] = mockedDownload.mock.calls[0]
-    expect(filename).toBe('fitboii-export.csv')
-    expect(csv).toContain('type,date,workout,exercise,set,reps,weight_kg,rir,rest')
-    expect(csv).toContain('workout') // recent workout row
-    expect(csv).toContain('Bench press')
-    expect(csv).not.toContain('Deadlift') // 100 days old: outside the 90-day range
-    expect(csv).toContain('daily') // daily check-in row
+    expect(mockedApi.exportCsv).toHaveBeenCalledWith(
+      'range',
+      daysAgoISO(90, now()),
+      toISODate(now()),
+    )
   })
 
   it('exports everything when the Everything scope is selected', async () => {
     const user = userEvent.setup()
-    render(<AccountScreen />)
+    renderScreen(<AccountScreen />)
     await screen.findByText('tjard@example.com')
 
     await user.click(screen.getByRole('button', { name: 'Everything' }))
     expect(screen.queryByLabelText('Export from')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '⬇ Export CSV' }))
-    const [, csv] = mockedDownload.mock.calls[0]
-    expect(csv).toContain('Bench press')
-    expect(csv).toContain('Deadlift') // old workout now included
-    expect(csv).toContain('daily')
+    expect(mockedApi.exportCsv).toHaveBeenCalledWith('all', undefined, undefined)
+  })
+})
+
+describe('AccountScreen (guest mode)', () => {
+  it('shows the guest panel instead of account details and invites', async () => {
+    localStorage.setItem('fitboii_guest', '1')
+    mockedApi.getAccount.mockResolvedValue({
+      id: 'guest',
+      email: '',
+      display_name: 'Guest',
+      is_admin: false,
+    })
+    renderScreen(
+      <AuthProvider>
+        <AccountScreen />
+      </AuthProvider>,
+    )
+    expect(await screen.findByText('Guest mode')).toBeInTheDocument()
+    expect(
+      screen.getByText('Your data is stored in this browser only and is not synced to an account.'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Log in or create account' })).toBeInTheDocument()
+    expect(screen.queryByText('tjard@example.com')).not.toBeInTheDocument()
+    expect(screen.queryByText('Admin')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Create invite' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change password' })).not.toBeInTheDocument()
+    // Settings and export still work for guests.
+    expect(await screen.findByLabelText('Default rest (s)')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '⬇ Export CSV' })).toBeInTheDocument()
   })
 })
