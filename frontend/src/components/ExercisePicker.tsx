@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import {
@@ -13,10 +13,13 @@ import {
 import type { Exercise } from '@/lib/types'
 
 const RESULT_LIMIT = 50
+const NO_PREFERENCES: Exercise[] = []
 
 interface ExercisePickerProps {
   exercises: Exercise[]
   onPick: (exercise: Exercise) => void
+  /** Ordered shortcuts for this auth user/guest; empty means no pinned results. */
+  preferredExercises?: Exercise[]
   /** Ref to the search input so parent buttons (e.g. "+ Add exercise") can focus it. */
   searchInputRef?: React.RefObject<HTMLInputElement | null>
   id?: string
@@ -51,16 +54,31 @@ function Chip({
   )
 }
 
-export function ExercisePicker({ exercises, onPick, searchInputRef, id }: ExercisePickerProps) {
+export function ExercisePicker({
+  exercises,
+  onPick,
+  preferredExercises = NO_PREFERENCES,
+  searchInputRef,
+  id,
+}: ExercisePickerProps) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState<Category | 'All'>('All')
   const [bodyPart, setBodyPart] = useState<string>('All')
   const containerRef = useRef<HTMLDivElement>(null)
 
-  const results = prioritizeExercises(
-    filterExercises(exercises, { search, category, bodyPart }),
-  ).slice(0, RESULT_LIMIT)
+  const results = useMemo(() => {
+    const filtered = filterExercises(exercises, {
+      search,
+      category,
+      bodyPart,
+      preferredExercises,
+    })
+    const ordered = search.trim()
+      ? filtered
+      : prioritizeExercises(filtered, preferredExercises)
+    return ordered.slice(0, RESULT_LIMIT)
+  }, [exercises, search, category, bodyPart, preferredExercises])
 
   // Clicking outside closes the dropdown.
   useEffect(() => {

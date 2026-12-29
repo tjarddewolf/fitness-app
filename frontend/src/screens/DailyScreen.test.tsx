@@ -1,9 +1,10 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DailyScreen } from './DailyScreen'
 import * as api from '@/lib/api'
-import type { DailyMetric } from '@/lib/types'
+import type { DailyMetric, HistoryWorkout } from '@/lib/types'
 import { toISODate } from '@/lib/workout-utils'
 
 vi.mock('@/lib/api', () => ({
@@ -17,11 +18,43 @@ vi.mock('@/lib/api', () => ({
 
 const mockedApi = vi.mocked(api)
 const TODAY = toISODate(new Date())
+const WORKOUT: HistoryWorkout = {
+  id: 'w1',
+  name: 'Push day',
+  date: TODAY,
+  dailyMetricId: null,
+  exercises: [
+    {
+      id: 'h1',
+      exercise: {
+        id: 'ex1',
+        name: 'Bench press',
+        description: '',
+        muscle_group: 'Chest',
+        equipment: 'Barbell',
+        type: 'Strength',
+        level: null,
+      },
+      sets: [],
+    },
+  ],
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
   mockedApi.getDailyMetric.mockResolvedValue(null)
   mockedApi.saveDailyMetric.mockResolvedValue(undefined)
+  mockedApi.listWorkouts.mockResolvedValue([])
 })
 
 describe('DailyScreen', () => {
@@ -125,6 +158,85 @@ describe('DailyScreen', () => {
 
     await user.type(screen.getByLabelText('Calories'), '2000')
     expect(screen.queryByText('✓ Saved')).not.toBeInTheDocument()
+  })
+
+  it('lists same-day workouts and marks them linked after saving', async () => {
+    mockedApi.listWorkouts.mockResolvedValue([WORKOUT])
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <DailyScreen />
+      </MemoryRouter>,
+    )
+
+    const link = await screen.findByRole('link', { name: /Push day/ })
+    expect(link).toHaveAttribute('href', '/history')
+    expect(mockedApi.listWorkouts).toHaveBeenCalledWith({ from: TODAY, to: TODAY })
+    expect(screen.getByText('Save check-in to link')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Save check-in' }))
+    expect(await screen.findByText('✓ Saved')).toBeInTheDocument()
+    expect(screen.getByText('✓ Check-in linked')).toBeInTheDocument()
+    expect(screen.queryByText('Save check-in to link')).not.toBeInTheDocument()
+  })
+
+  it('keeps the link when an older workout fetch resolves after saving', async () => {
+    const pending = deferred<HistoryWorkout[]>()
+    mockedApi.listWorkouts
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce([WORKOUT])
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <DailyScreen />
+      </MemoryRouter>,
+    )
+    await screen.findByLabelText('Bodyweight (kg)')
+    await user.click(screen.getByRole('button', { name: 'Save check-in' }))
+    expect(await screen.findByText('✓ Saved')).toBeInTheDocument()
+
+    await act(async () => {
+      pending.resolve([WORKOUT])
+      await pending.promise
+    })
+    expect(await screen.findByText('✓ Check-in linked')).toBeInTheDocument()
+    expect(screen.queryByText('Save check-in to link')).not.toBeInTheDocument()
+  })
+
+  it('ignores a stale workout rejection after a successful save', async () => {
+    const pending = deferred<HistoryWorkout[]>()
+    mockedApi.listWorkouts
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce([WORKOUT])
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <DailyScreen />
+      </MemoryRouter>,
+    )
+    await screen.findByLabelText('Bodyweight (kg)')
+    await user.click(screen.getByRole('button', { name: 'Save check-in' }))
+    expect(await screen.findByText('✓ Check-in linked')).toBeInTheDocument()
+
+    await act(async () => {
+      pending.reject(new Error('stale failure'))
+      await pending.promise.catch(() => {})
+    })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByText('✓ Check-in linked')).toBeInTheDocument()
+  })
+
+  it('shows current workout load errors with a working Retry', async () => {
+    mockedApi.listWorkouts
+      .mockRejectedValueOnce(new Error('load failed'))
+      .mockResolvedValueOnce([])
+    const user = userEvent.setup()
+    render(<DailyScreen />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('load failed')
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('No workouts logged on this day.')).toBeInTheDocument()
+    expect(mockedApi.listWorkouts).toHaveBeenCalledTimes(2)
   })
 
   it('commits null when a field is cleared', async () => {

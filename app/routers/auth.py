@@ -2,17 +2,21 @@
 import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_db
-from app.models import InviteLink, User
+from app.models import Exercise, InviteLink, User, UserPreferredExercise
+from app.preferences import initialize_preferred_exercises, list_preferred_exercises
+from app.user_locks import lock_user_row
 from app.schemas import (
+    ExerciseOut,
     InviteOut,
     LoginRequest,
     PasswordChangeIn,
+    PreferredExercisesIn,
     RegisterRequest,
     SettingsIn,
     SettingsOut,
@@ -35,8 +39,11 @@ settings = get_settings()
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
     """Register via an invite token (the link you shared). One token = one account."""
+    # Postgres row lock serializes concurrent attempts to consume the same invite.
     invite = (
-        await db.execute(select(InviteLink).where(InviteLink.token == body.token))
+        await db.execute(
+            select(InviteLink).where(InviteLink.token == body.token).with_for_update()
+        )
     ).scalar_one_or_none()
 
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -57,13 +64,13 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
     db.add(user)
     invite.used_at = now
     try:
-        await db.commit()
+        await db.flush()  # Assign the UUID before initializing related rows.
+        await initialize_preferred_exercises(db, user)
+        invite.used_by = user.id
+        await db.commit()  # User, invite consumption, and defaults are atomic.
     except IntegrityError:
         await db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, detail="Email already registered")
-    await db.refresh(invite)
-    invite.used_by = user.id
-    await db.commit()
 
     return TokenResponse(
         access_token=create_access_token(user.id), user_id=user.id, display_name=user.display_name
@@ -107,6 +114,59 @@ async def put_settings(
     return SettingsOut(
         units=user.units, default_rest_s=user.default_rest_s, weekly_goal=user.weekly_goal
     )
+
+
+@router.get("/me/preferred-exercises", response_model=list[ExerciseOut])
+async def get_preferred_exercises(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if not user.preferred_exercises_initialized:
+        # Retry incomplete initialization once the catalog has been seeded.
+        await initialize_preferred_exercises(db, user)
+        await db.commit()
+        if not user.preferred_exercises_initialized:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Default exercise catalog is incomplete; seed all five defaults and retry",
+            )
+    return await list_preferred_exercises(db, user.id)
+
+
+@router.put("/me/preferred-exercises", response_model=list[ExerciseOut])
+async def put_preferred_exercises(
+    body: PreferredExercisesIn,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if len(set(body.exercise_ids)) != len(body.exercise_ids):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Duplicate exercise IDs")
+
+    await lock_user_row(db, user.id)
+    by_id: dict = {}
+    if body.exercise_ids:
+        result = await db.execute(select(Exercise).where(Exercise.id.in_(body.exercise_ids)))
+        by_id = {exercise.id: exercise for exercise in result.scalars().all()}
+        missing = [exercise_id for exercise_id in body.exercise_ids if exercise_id not in by_id]
+        if missing:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, detail=f"Unknown exercise_id {missing[0]}"
+            )
+
+    await db.execute(
+        delete(UserPreferredExercise).where(UserPreferredExercise.user_id == user.id)
+    )
+    for position, exercise_id in enumerate(body.exercise_ids):
+        db.add(
+            UserPreferredExercise(
+                user_id=user.id,
+                exercise_id=exercise_id,
+                position=position,
+            )
+        )
+    user.preferred_exercises_initialized = True
+    await db.commit()
+    return await list_preferred_exercises(db, user.id)
 
 
 @router.put("/me/password", status_code=status.HTTP_204_NO_CONTENT)

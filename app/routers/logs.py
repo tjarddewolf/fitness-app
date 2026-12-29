@@ -7,10 +7,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.daily_links import find_daily_metric
 from app.database import get_db
 from app.models import Exercise, User, WorkoutLog
 from app.schemas import SetEntry, SummaryOut, WorkoutLogIn, WorkoutLogListOut, WorkoutLogOut
 from app.security import get_current_user
+from app.user_locks import lock_user_row
 
 router = APIRouter(prefix="/api/logs", tags=["logs"])
 
@@ -22,6 +24,7 @@ def _to_out(row: WorkoutLog) -> WorkoutLogOut:
         exercise_id=row.exercise_id,
         exercise_name=row.exercise.name if row.exercise else "",
         log_date=row.log_date,
+        daily_metric_id=row.daily_metric_id,
         sets=sets,
         notes=row.notes,
         volume_kg=row.volume_kg,
@@ -39,10 +42,13 @@ async def create_log(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Unknown exercise_id")
 
     volume = sum(s.reps * s.weight_kg for s in body.sets)
+    await lock_user_row(db, user.id)
+    daily_metric = await find_daily_metric(db, user.id, body.log_date)
     log = WorkoutLog(
         user_id=user.id,
         exercise_id=body.exercise_id,
         log_date=body.log_date,
+        daily_metric_id=daily_metric.id if daily_metric else None,
         notes=body.notes,
         sets_json=json.dumps([s.model_dump() for s in body.sets]),
         volume_kg=volume,

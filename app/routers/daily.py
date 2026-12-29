@@ -5,10 +5,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.daily_links import find_daily_metric, link_daily_metric_to_workouts
 from app.database import get_db
 from app.models import DailyMetric, User
 from app.schemas import DailyMetricIn, DailyMetricOut
 from app.security import get_current_user
+from app.user_locks import lock_user_row
 
 router = APIRouter(prefix="/api/daily", tags=["daily"])
 
@@ -26,11 +28,7 @@ def _to_out(row: DailyMetric) -> DailyMetricOut:
 
 
 async def _find(user_id, day: datetime.date, db: AsyncSession) -> DailyMetric | None:
-    return (
-        await db.execute(
-            select(DailyMetric).where(DailyMetric.user_id == user_id, DailyMetric.date == day)
-        )
-    ).scalar_one_or_none()
+    return await find_daily_metric(db, user_id, day)
 
 
 @router.get("", response_model=list[DailyMetricOut])
@@ -68,6 +66,7 @@ async def upsert_daily(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    await lock_user_row(db, user.id)
     row = await _find(user.id, day, db)
     if row is None:
         row = DailyMetric(user_id=user.id, date=day)
@@ -78,6 +77,8 @@ async def upsert_daily(
     row.protein_g = body.protein_g
     row.recovery = body.recovery
     row.notes = body.notes
+    await db.flush()  # Assigns the id for a newly created check-in.
+    await link_daily_metric_to_workouts(db, row)
     await db.commit()
     await db.refresh(row)
     return _to_out(row)

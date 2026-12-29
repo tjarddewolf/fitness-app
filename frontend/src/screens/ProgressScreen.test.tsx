@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
+import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProgressScreen } from './ProgressScreen'
 import * as api from '@/lib/api'
@@ -40,6 +41,14 @@ vi.mock('recharts', async () => {
 })
 
 const mockedApi = vi.mocked(api)
+
+function renderProgress() {
+  return render(
+    <MemoryRouter>
+      <ProgressScreen />
+    </MemoryRouter>,
+  )
+}
 
 function now(): Date {
   return new Date()
@@ -118,19 +127,28 @@ beforeEach(() => {
 })
 
 describe('ProgressScreen', () => {
-  it('renders the three stat cards computed from the data', async () => {
-    render(<ProgressScreen />)
+  it('renders Sessions (7 days), Bodyweight, then Weekly volume with a Daily plus link', async () => {
+    renderProgress()
     // weekly volume: w1 (8×80 + 6×82.5 = 1135) + w2 (2×5×100 + 5×100 = 1500) = 2635
     expect(await screen.findByText('2635 kg')).toBeInTheDocument()
-    expect(screen.getByText('Weekly volume')).toBeInTheDocument()
-    expect(screen.getByText('Sessions')).toBeInTheDocument()
-    expect(screen.getByText('4')).toBeInTheDocument() // all 4 within 28 days
+    const stats = screen.getByTestId('progress-stats')
+    expect(within(stats).getAllByTestId(/^stat-/).map((card) => card.getAttribute('data-testid'))).toEqual([
+      'stat-sessions',
+      'stat-bodyweight',
+      'stat-volume',
+    ])
+    expect(screen.getByTestId('stat-sessions')).toHaveTextContent('2')
+    expect(screen.getByTestId('stat-sessions')).toHaveTextContent('last 7 days · goal 3')
     expect(screen.getByText('81.8 kg')).toBeInTheDocument()
     expect(screen.getByText(`as of ${daysAgoISO(3, now())}`)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Add bodyweight check-in' })).toHaveAttribute(
+      'href',
+      '/daily',
+    )
   })
 
   it('ranks exercise pills by sessions with improvement % (default: most-done selected)', async () => {
-    render(<ProgressScreen />)
+    renderProgress()
     const bench = await screen.findByRole('button', { name: /Bench press/ })
     expect(bench).toHaveTextContent('+33%')
     expect(bench).toHaveAttribute('aria-pressed', 'true')
@@ -151,7 +169,7 @@ describe('ProgressScreen', () => {
 
   it('switches the chart when a pill is clicked', async () => {
     const user = userEvent.setup()
-    render(<ProgressScreen />)
+    renderProgress()
     const pullup = await screen.findByRole('button', { name: /Pull-ups/ })
     await user.click(pullup)
 
@@ -168,7 +186,7 @@ describe('ProgressScreen', () => {
   })
 
   it('uses the design chart colors: teal weight, violet reps/bodyweight', async () => {
-    render(<ProgressScreen />)
+    renderProgress()
     await screen.findByRole('button', { name: /Bench press/ })
     expect(screen.getByTestId('bar-topKg')).toHaveAttribute('data-fill', '#2dd4bf')
     expect(screen.getByTestId('bar-totalReps')).toHaveAttribute('data-fill', '#a78bfa')
@@ -176,7 +194,7 @@ describe('ProgressScreen', () => {
   })
 
   it('renders the bodyweight trend from daily metrics, skipping missed days', async () => {
-    render(<ProgressScreen />)
+    renderProgress()
     await screen.findByText('81.8 kg')
     const charts = screen.getAllByTestId('bar-chart')
     const bwChart = charts.find((c) => (c.getAttribute('data-series') ?? '').includes('"kg"'))
@@ -189,7 +207,7 @@ describe('ProgressScreen', () => {
 
   it('shows an empty state when there are no workouts', async () => {
     mockedApi.listWorkouts.mockResolvedValue([])
-    render(<ProgressScreen />)
+    renderProgress()
     expect(
       await screen.findByText('No workouts yet — log one on the Log tab.'),
     ).toBeInTheDocument()
@@ -199,7 +217,7 @@ describe('ProgressScreen', () => {
 
   it('shows an empty state when there is no bodyweight data', async () => {
     mockedApi.listDailyMetrics.mockResolvedValue([])
-    render(<ProgressScreen />)
+    renderProgress()
     expect(
       await screen.findByText('No bodyweight data yet — add check-ins on the Daily tab.'),
     ).toBeInTheDocument()

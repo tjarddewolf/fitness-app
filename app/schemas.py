@@ -91,6 +91,7 @@ class WorkoutLogOut(BaseModel):
     exercise_id: uuid.UUID
     exercise_name: str
     log_date: datetime.date
+    daily_metric_id: uuid.UUID | None = None
     sets: list[SetEntry]
     notes: str
     volume_kg: float
@@ -119,6 +120,12 @@ class SettingsIn(BaseModel):
 
 class SettingsOut(SettingsIn):
     pass
+
+
+class PreferredExercisesIn(BaseModel):
+    """Complete ordered replacement; an empty list intentionally clears preferences."""
+
+    exercise_ids: list[uuid.UUID] = []
 
 
 class PasswordChangeIn(BaseModel):
@@ -170,9 +177,10 @@ class WorkoutExerciseOut(BaseModel):
 
 
 class WorkoutOut(BaseModel):
-    id: uuid.UUID  # session_id
+    id: uuid.UUID  # session_id, or the row id for a legacy standalone log
     name: str
     log_date: datetime.date
+    daily_metric_id: uuid.UUID | None = None
     started_at: datetime.datetime | None
     duration_s: int | None
     notes: str  # session notes

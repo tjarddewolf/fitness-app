@@ -4,10 +4,11 @@ import {
   CATEGORIES,
   CATEGORY_BY_BODY_PART,
   categoryOf,
+  DEFAULT_PREFERRED_EXERCISE_NAMES,
   filterExercises,
-  PINNED_EXERCISE_NAMES,
   prioritizeExercises,
 } from './exercises'
+import { GUEST_CATALOG } from './guest-catalog'
 import type { Exercise } from './types'
 
 function ex(name: string, muscleGroup: string | null): Exercise {
@@ -80,7 +81,7 @@ describe('categoryOf', () => {
 })
 
 describe('prioritizeExercises', () => {
-  it('puts the five requested exercises first in order, then preserves the rest', () => {
+  it('puts the supplied user preferences first in order, then preserves the rest', () => {
     const catalog = [
       ex('Other first', 'Chest'),
       ex('Bench press', 'Chest'),
@@ -90,10 +91,13 @@ describe('prioritizeExercises', () => {
       ex('Bulgarian split squat', 'Quadriceps'),
       ex('Other last', 'Glutes'),
     ]
+    const preferred = DEFAULT_PREFERRED_EXERCISE_NAMES.map(
+      (name) => catalog.find((exercise) => exercise.name === name)!,
+    )
 
-    const result = prioritizeExercises(catalog)
+    const result = prioritizeExercises(catalog, preferred)
     expect(result.slice(0, 5).map((exercise) => exercise.name)).toEqual([
-      ...PINNED_EXERCISE_NAMES,
+      ...DEFAULT_PREFERRED_EXERCISE_NAMES,
     ])
     expect(result.slice(5).map((exercise) => exercise.name)).toEqual([
       'Other first',
@@ -102,9 +106,17 @@ describe('prioritizeExercises', () => {
     expect(new Set(result.map((exercise) => exercise.id)).size).toBe(catalog.length)
   })
 
-  it('handles missing pinned exercises without adding placeholders', () => {
-    const result = prioritizeExercises([ex('Back squat', 'Quadriceps'), ex('Other', 'Chest')])
+  it('handles missing preferences without adding placeholders', () => {
+    const result = prioritizeExercises(
+      [ex('Back squat', 'Quadriceps'), ex('Other', 'Chest')],
+      [ex('Back squat', 'Quadriceps'), ex('Missing', 'Chest')],
+    )
     expect(result.map((exercise) => exercise.name)).toEqual(['Back squat', 'Other'])
+  })
+
+  it('does not apply global defaults when the user preference list is empty', () => {
+    const catalog = [ex('Other', 'Chest'), ex('Bench press', 'Chest')]
+    expect(prioritizeExercises(catalog, [])).toEqual(catalog)
   })
 })
 
@@ -136,5 +148,59 @@ describe('filterExercises', () => {
   it('treats "All" as no filter and excludes null body parts from category filters', () => {
     expect(filterExercises(CATALOG, { category: 'All', bodyPart: 'All' })).toHaveLength(6)
     expect(filterExercises(CATALOG, { category: 'Legs' })).toHaveLength(1)
+  })
+
+  it('finds closest names with typo and transposition tolerance', () => {
+    expect(filterExercises(CATALOG, { search: 'sqaut' })[0]?.name).toBe('Back squat')
+    expect(filterExercises(CATALOG, { search: 'bench pres' })[0]?.name).toBe('Bench press')
+    expect(filterExercises(CATALOG, { search: 'zzzz' })).toEqual([])
+  })
+
+  it('supports common exercise aliases without hiding other close matches', () => {
+    const catalog = [
+      ex('Deadlift', 'Lower Back'),
+      ex('Romanian deadlift', 'Hamstrings'),
+      ex('Overhead press', 'Shoulders'),
+    ]
+    expect(filterExercises(catalog, { search: 'RDL' })[0]?.name).toBe('Romanian deadlift')
+    expect(filterExercises(catalog, { search: 'ohp' })[0]?.name).toBe('Overhead press')
+  })
+
+  it('ranks closer substring matches ahead of preference order', () => {
+    const catalog = [
+      ex('Incline dumbbell press', 'Chest'),
+      ex('Bench press', 'Chest'),
+      ex('Decline dumbbell press', 'Chest'),
+    ]
+    const result = filterExercises(catalog, {
+      search: 'press',
+      preferredExercises: [catalog[2]],
+    })
+    expect(result[0]?.name).toBe('Bench press')
+    expect(result).toHaveLength(3)
+  })
+
+  it('uses preference order to break equal-relevance ties', () => {
+    const catalog = [ex('Bench press', 'Chest'), ex('Chest press', 'Chest')]
+    const result = filterExercises(catalog, {
+      search: 'press',
+      preferredExercises: [catalog[1]],
+    })
+    expect(result.map((exercise) => exercise.name)).toEqual(['Chest press', 'Bench press'])
+  })
+})
+
+describe('full-catalog closest search', () => {
+  it('finds real canonical rows for aliases and typos', () => {
+    expect(filterExercises(GUEST_CATALOG, { search: 'rdl' })[0]?.name).toBe(
+      'Romanian deadlift',
+    )
+    expect(filterExercises(GUEST_CATALOG, { search: 'bulgarian split sqaut' })[0]?.name).toBe(
+      'Bulgarian split squat',
+    )
+    const ohp = filterExercises(GUEST_CATALOG, { search: 'ohp' }).slice(0, 2)
+    expect(ohp.map((exercise) => exercise.name)).toEqual(
+      expect.arrayContaining(['Military press', 'Barbell Shoulder Press']),
+    )
   })
 })

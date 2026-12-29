@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Plus } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import {
   Bar,
   BarChart,
@@ -36,12 +38,30 @@ const TOOLTIP_STYLE = {
   fontSize: 12,
 }
 
-function StatCard({ label, value, sub }: { label: string; value: string; sub: string }) {
+function StatCard({
+  label,
+  value,
+  sub,
+  action,
+  testId,
+}: {
+  label: string
+  value: string
+  sub: string
+  action?: ReactNode
+  testId: string
+}) {
   return (
-    <Card className="gap-1 border-slate-800 bg-[#0f1b33] py-3 ring-slate-800">
+    <Card
+      data-testid={testId}
+      className="gap-1 border-slate-800 bg-[#0f1b33] py-3 ring-slate-800"
+    >
       <div className="px-4">
         <div className="text-xs text-slate-500">{label}</div>
-        <div className="mt-1 text-xl font-semibold text-slate-100">{value}</div>
+        <div className="mt-1 flex items-center gap-2">
+          <div className="text-xl font-semibold text-slate-100">{value}</div>
+          {action}
+        </div>
         <div className="mt-0.5 text-xs text-slate-500">{sub}</div>
       </div>
     </Card>
@@ -86,21 +106,34 @@ export function ProgressScreen() {
         <p className="text-sm text-slate-500">Loading…</p>
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div data-testid="progress-stats" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <StatCard
-              label="Weekly volume"
-              value={`${formatKg(weeklyVolume(workouts, now))} kg`}
-              sub="last 7 days"
+              testId="stat-sessions"
+              label="Sessions"
+              value={String(sessionCount(workouts, now, 7))}
+              sub={`last 7 days · goal ${settings.weeklyGoal}`}
             />
             <StatCard
+              testId="stat-bodyweight"
               label="Bodyweight"
               value={latest ? `${formatKg(latest.kg)} kg` : '—'}
               sub={latest ? `as of ${latest.date}` : 'no data yet'}
+              action={
+                <Link
+                  to="/daily"
+                  aria-label="Add bodyweight check-in"
+                  title="Add bodyweight check-in"
+                  className="inline-flex size-8 items-center justify-center rounded-full border border-teal-500/50 text-teal-300 transition-colors hover:bg-teal-500/10 hover:text-teal-200"
+                >
+                  <Plus className="size-4" aria-hidden />
+                </Link>
+              }
             />
             <StatCard
-              label="Sessions"
-              value={String(sessionCount(workouts, now))}
-              sub={`last 4 weeks · goal ${settings.weeklyGoal * 4}`}
+              testId="stat-volume"
+              label="Weekly volume"
+              value={`${formatKg(weeklyVolume(workouts, now))} kg`}
+              sub="last 7 days"
             />
           </div>
 

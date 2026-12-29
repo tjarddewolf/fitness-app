@@ -8,11 +8,13 @@ import json
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.daily_links import find_daily_metric
 from app.database import get_db
 from app.models import Exercise, User, WorkoutLog
+from app.user_locks import lock_user_row
 from app.schemas import (
     ExerciseOut,
     SetEntry,
@@ -60,6 +62,7 @@ def _group(rows: list[WorkoutLog]) -> list[WorkoutOut]:
                 id=key,
                 name=first.workout_name or "Workout",
                 log_date=first.log_date,
+                daily_metric_id=first.daily_metric_id,
                 started_at=first.started_at,
                 duration_s=first.duration_s,
                 notes=first.session_notes,
@@ -78,6 +81,8 @@ async def create_workout(
     if not body.exercises:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Workout has no exercises")
     session_id = uuid.uuid4()
+    await lock_user_row(db, user.id)
+    daily_metric = await find_daily_metric(db, user.id, body.log_date)
     for position, ex in enumerate(body.exercises):
         exercise = await db.get(Exercise, ex.exercise_id)
         if exercise is None:
@@ -90,6 +95,7 @@ async def create_workout(
                 user_id=user.id,
                 exercise_id=ex.exercise_id,
                 log_date=body.log_date,
+                daily_metric_id=daily_metric.id if daily_metric else None,
                 notes=ex.notes,
                 sets_json=json.dumps([s.model_dump() for s in ex.sets]),
                 volume_kg=volume,
@@ -133,3 +139,24 @@ async def list_workouts(
     # Personal-scale data: group in Python, then apply the session limit.
     workouts = _group(list(rows))
     return WorkoutListOut(total=len(workouts), items=workouts[:limit])
+
+
+@router.delete("/{workout_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_workout(
+    workout_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Delete a whole session, or one legacy row when session_id is NULL."""
+    ownership = and_(
+        WorkoutLog.user_id == user.id,
+        or_(
+            WorkoutLog.session_id == workout_id,
+            and_(WorkoutLog.session_id.is_(None), WorkoutLog.id == workout_id),
+        ),
+    )
+    ids = (await db.execute(select(WorkoutLog.id).where(ownership))).scalars().all()
+    if not ids:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Workout not found")
+    await db.execute(delete(WorkoutLog).where(WorkoutLog.id.in_(ids)))
+    await db.commit()

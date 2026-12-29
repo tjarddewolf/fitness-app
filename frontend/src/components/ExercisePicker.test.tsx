@@ -2,6 +2,7 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { ExercisePicker } from './ExercisePicker'
+import { DEFAULT_PREFERRED_EXERCISE_NAMES } from '@/lib/exercises'
 import type { Exercise } from '@/lib/types'
 
 function ex(id: string, name: string, muscleGroup: string | null, equipment = 'Barbell'): Exercise {
@@ -24,8 +25,14 @@ const CATALOG: Exercise[] = [
   ex('5', 'Plank', 'Abdominals', 'Bodyweight'),
 ]
 
-function setup(onPick = vi.fn()) {
-  const utils = render(<ExercisePicker exercises={CATALOG} onPick={onPick} />)
+function setup(onPick = vi.fn(), preferredExercises: Exercise[] = []) {
+  const utils = render(
+    <ExercisePicker
+      exercises={CATALOG}
+      onPick={onPick}
+      preferredExercises={preferredExercises}
+    />,
+  )
   const input = screen.getByRole('combobox', { name: 'Search exercises' })
   return { onPick, input, ...utils }
 }
@@ -45,7 +52,7 @@ describe('ExercisePicker', () => {
     expect(screen.getByRole('button', { name: 'Quadriceps' })).toBeInTheDocument()
   })
 
-  it('shows the five pinned exercises first, then the remaining catalog', async () => {
+  it('shows the supplied preferred exercises first, then the remaining catalog', async () => {
     const user = userEvent.setup()
     const catalog = [
       ex('6', 'Other first', 'Chest'),
@@ -56,7 +63,16 @@ describe('ExercisePicker', () => {
       ex('11', 'Bulgarian split squat', 'Quadriceps'),
       ex('12', 'Other last', 'Glutes'),
     ]
-    render(<ExercisePicker exercises={catalog} onPick={vi.fn()} />)
+    const preferred = DEFAULT_PREFERRED_EXERCISE_NAMES.map(
+      (name) => catalog.find((exercise) => exercise.name === name)!,
+    )
+    render(
+      <ExercisePicker
+        exercises={catalog}
+        onPick={vi.fn()}
+        preferredExercises={preferred}
+      />,
+    )
 
     await user.click(screen.getByRole('combobox', { name: 'Search exercises' }))
     const options = screen.getAllByRole('option')
@@ -71,6 +87,14 @@ describe('ExercisePicker', () => {
     expect(options[6]).toHaveTextContent('Other last')
   })
 
+  it('does not apply global pins when no preferences are supplied', async () => {
+    const user = userEvent.setup()
+    const catalog = [ex('6', 'Other first', 'Chest'), ex('7', 'Bench press', 'Chest')]
+    render(<ExercisePicker exercises={catalog} onPick={vi.fn()} />)
+    await user.click(screen.getByRole('combobox', { name: 'Search exercises' }))
+    expect(screen.getAllByRole('option')[0]).toHaveTextContent('Other first')
+  })
+
   it('filters results by search text, case-insensitively', async () => {
     const user = userEvent.setup()
     const { input } = setup()
@@ -79,6 +103,27 @@ describe('ExercisePicker', () => {
     const options = screen.getAllByRole('option')
     expect(options).toHaveLength(2)
     expect(options[0]).toHaveTextContent('Bench press')
+  })
+
+  it('finds the closest exercise for a typo and picks it on Enter', async () => {
+    const user = userEvent.setup()
+    const { input, onPick } = setup()
+    await user.click(input)
+    await user.type(input, 'sqaut')
+    expect(screen.getAllByRole('option')[0]).toHaveTextContent('Back squat')
+    await user.keyboard('{Enter}')
+    expect(onPick).toHaveBeenCalledWith(CATALOG[0])
+  })
+
+  it('ranks closest search matches ahead of preference order', async () => {
+    const user = userEvent.setup()
+    setup(vi.fn(), [CATALOG[2]])
+    const input = screen.getByRole('combobox', { name: 'Search exercises' })
+    await user.click(input)
+    await user.type(input, 'press')
+    const options = screen.getAllByRole('option')
+    expect(options[0]).toHaveTextContent('Bench press')
+    expect(options[1]).toHaveTextContent('Incline dumbbell press')
   })
 
   it('filters by category chip derived from body part', async () => {

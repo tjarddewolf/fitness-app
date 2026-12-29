@@ -88,9 +88,9 @@ describe('stat card math', () => {
     expect(weeklyVolume(workouts, NOW)).toBe(2135) // w1 + w2
   })
 
-  it('sessionCount counts the last 28 days by default', () => {
-    expect(sessionCount(workouts, NOW)).toBe(4)
-    expect(sessionCount(workouts, NOW, 7)).toBe(2)
+  it('sessionCount counts the last 7 days by default and accepts custom windows', () => {
+    expect(sessionCount(workouts, NOW)).toBe(2)
+    expect(sessionCount(workouts, NOW, 28)).toBe(4)
   })
 })
 

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
+import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
+import { ExercisePicker } from '@/components/ExercisePicker'
 import { NumberInput } from '@/components/NumberInput'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -10,7 +12,7 @@ import * as api from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { daysAgoISO } from '@/lib/progress'
 import { useSettings } from '@/lib/settings-context'
-import type { InviteLink, Settings, UserAccount } from '@/lib/types'
+import type { Exercise, InviteLink, Settings, UserAccount } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { toISODate } from '@/lib/workout-utils'
 
@@ -28,12 +30,22 @@ const STATUS_CLASS: Record<string, string> = {
 export function AccountScreen() {
   // Fixed at mount (lazy initializers keep render pure).
   const [now] = useState(() => new Date())
-  const { saveSettings } = useSettings()
+  const {
+    saveSettings,
+    preferredExercises,
+    preferencesStatus,
+    preferencesError: preferencesLoadError,
+    savePreferredExercises,
+    reloadPreferredExercises,
+  } = useSettings()
   const { isGuest, logout } = useAuth()
   const navigate = useNavigate()
 
   const [account, setAccount] = useState<UserAccount | null>(null)
   const [invites, setInvites] = useState<InviteLink[]>([])
+  const [catalog, setCatalog] = useState<Exercise[]>([])
+  const [preferencesSaving, setPreferencesSaving] = useState(false)
+  const [preferencesError, setPreferencesError] = useState<string | null>(null)
 
   // Change password form
   const [pwOpen, setPwOpen] = useState(false)
@@ -70,6 +82,14 @@ export function AccountScreen() {
         if (live) {
           setSettingsError(err instanceof Error ? err.message : 'Could not load settings.')
         }
+      })
+
+    api.listExercises()
+      .then((exercises) => {
+        if (live) setCatalog(exercises)
+      })
+      .catch(() => {
+        // The rest of Me remains usable if the catalog cannot be loaded.
       })
 
     api.getAccount()
@@ -117,6 +137,41 @@ export function AccountScreen() {
     setSettingsSaved(true)
   }
 
+  const updatePreferences = async (next: Exercise[]) => {
+    setPreferencesSaving(true)
+    setPreferencesError(null)
+    try {
+      await savePreferredExercises(next)
+    } catch (error) {
+      setPreferencesError(
+        error instanceof Error ? error.message : 'Could not save preferred exercises.',
+      )
+    } finally {
+      setPreferencesSaving(false)
+    }
+  }
+
+  const handleAddPreferred = (exercise: Exercise) => {
+    const exists = preferredExercises.some(
+      (item) => item.id === exercise.id || item.name === exercise.name,
+    )
+    if (!exists) void updatePreferences([...preferredExercises, exercise])
+  }
+
+  const handleRemovePreferred = (exerciseId: string) => {
+    void updatePreferences(preferredExercises.filter((item) => item.id !== exerciseId))
+  }
+
+  const handleMovePreferred = (index: number, direction: -1 | 1) => {
+    const target = index + direction
+    if (target < 0 || target >= preferredExercises.length) return
+    const next = [...preferredExercises]
+    const moved = next[index]
+    next[index] = next[target]
+    next[target] = moved
+    void updatePreferences(next)
+  }
+
   const handleCreateInvite = async () => {
     const inv = await api.createInvite()
     setInvites((prev) => [...prev, inv])
@@ -154,6 +209,13 @@ export function AccountScreen() {
         ? 'border-teal-500 bg-teal-500/15 text-teal-300'
         : 'border-slate-700 bg-[#16243f] text-slate-300 hover:bg-slate-800',
     )
+
+  const availableExercises = catalog.filter(
+    (exercise) =>
+      !preferredExercises.some(
+        (item) => item.id === exercise.id || item.name === exercise.name,
+      ),
+  )
 
   return (
     <div className="space-y-4">
@@ -203,13 +265,17 @@ export function AccountScreen() {
             <div className="px-4">
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
                 size="sm"
                 onClick={() => {
                   setPwOpen((o) => !o)
                   setPwMessage(null)
                 }}
-                className="text-slate-400 hover:text-slate-200"
+                className={cn(
+                  pwOpen
+                    ? 'border-slate-700 bg-[#16243f] text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                    : 'border-teal-500/60 bg-teal-500/5 text-teal-300 hover:bg-teal-500/10 hover:text-teal-200',
+                )}
               >
                 {pwOpen ? 'Cancel' : 'Change password'}
               </Button>
@@ -255,11 +321,114 @@ export function AccountScreen() {
                 variant="ghost"
                 size="sm"
                 onClick={handleLogout}
-                className="mt-1 text-slate-400 hover:text-slate-200"
+                className="mt-1 text-rose-300 hover:bg-rose-500/10 hover:text-rose-200"
               >
                 Log out
               </Button>
             </div>
+          </>
+        )}
+      </Card>
+
+      <Card className="gap-3 border-slate-800 bg-[#0f1b33] ring-slate-800">
+        <div className="px-4">
+          <h2 className="font-medium text-slate-100">Preferred exercises</h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Shown first in the exercise menu. Changes save automatically.
+          </p>
+        </div>
+        {preferencesStatus === 'loading' ? (
+          <p role="status" className="px-4 text-sm text-slate-500">
+            Loading preferred exercises…
+          </p>
+        ) : preferencesStatus === 'error' ? (
+          <div role="alert" className="space-y-2 px-4 text-sm text-rose-400">
+            <p>{preferencesLoadError ?? 'Could not load preferred exercises.'}</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setPreferencesError(null)
+                reloadPreferredExercises()
+              }}
+              className="border-rose-400/50 text-rose-300 hover:bg-rose-500/10"
+            >
+              Retry
+            </Button>
+          </div>
+        ) : (
+          <>
+        <fieldset disabled={preferencesSaving} className="px-4 disabled:opacity-60">
+          <Label htmlFor="preferred-exercise-search" className="text-xs text-slate-400">
+            Add preferred exercise
+          </Label>
+          <div className="mt-1.5">
+            <ExercisePicker
+              id="preferred-exercise-search"
+              exercises={availableExercises}
+              onPick={handleAddPreferred}
+            />
+          </div>
+        </fieldset>
+        {preferencesError && (
+          <p role="alert" className="px-4 text-sm text-rose-400">
+            {preferencesError}
+          </p>
+        )}
+        {preferredExercises.length === 0 ? (
+          <p className="px-4 text-sm text-slate-500">
+            No preferred exercises yet. Add one above.
+          </p>
+        ) : (
+          <ol aria-label="Preferred exercises" className="space-y-2 px-4">
+            {preferredExercises.map((exercise, index) => (
+              <li
+                key={exercise.id}
+                className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#16243f] px-2 py-1.5"
+              >
+                <span className="w-6 shrink-0 text-center text-xs text-slate-500">
+                  {index + 1}.
+                </span>
+                <span className="min-w-0 flex-1 truncate text-sm text-slate-100">
+                  {exercise.name}
+                </span>
+                <button
+                  type="button"
+                  aria-label={`Move ${exercise.name} up`}
+                  disabled={preferencesSaving || index === 0}
+                  onClick={() => handleMovePreferred(index, -1)}
+                  className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-30"
+                >
+                  <ArrowUp className="size-4" aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Move ${exercise.name} down`}
+                  disabled={preferencesSaving || index === preferredExercises.length - 1}
+                  onClick={() => handleMovePreferred(index, 1)}
+                  className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-30"
+                >
+                  <ArrowDown className="size-4" aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Remove ${exercise.name} from preferred exercises`}
+                  disabled={preferencesSaving}
+                  onClick={() => handleRemovePreferred(exercise.id)}
+                  className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 disabled:opacity-30"
+                >
+                  <X className="size-4" aria-hidden />
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
+        {preferencesSaving && (
+          <p role="status" className="px-4 text-xs text-slate-500">
+            Saving…
+          </p>
+        )}
           </>
         )}
       </Card>

@@ -87,6 +87,7 @@ describe('LogScreen', () => {
     expect(mockedApi.getLastSet).toHaveBeenCalledWith('ex-1')
     expect(screen.getByLabelText('Set 1 reps')).toHaveValue('8')
     expect(screen.getByLabelText('Set 1 weight kg')).toHaveValue('82.5')
+    await user.click(screen.getByRole('button', { name: 'Optional details' }))
     expect(screen.getByLabelText('Set 1 rest seconds')).toHaveValue('90')
     expect(screen.getByText('0/1 done · 1 sets · 660 kg')).toBeInTheDocument()
   })
@@ -199,6 +200,7 @@ describe('LogScreen', () => {
       </MemoryRouter>,
     )
     await pickExercise(user, 'Back squat')
+    await user.click(await screen.findByRole('button', { name: 'Optional details' }))
     expect(await screen.findByLabelText('Set 1 rest seconds')).toHaveValue('150')
   })
 })

@@ -19,6 +19,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    false,
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -44,6 +45,10 @@ class User(Base):
     units: Mapped[str] = mapped_column(String(3), default="kg", nullable=False)
     default_rest_s: Mapped[int] = mapped_column(Integer, default=90, nullable=False)
     weekly_goal: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    # Set once defaults have been initialized; an intentional empty list stays empty.
+    preferred_exercises_initialized: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -104,6 +109,13 @@ class WorkoutLog(Base):
     )
     exercise_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("exercises.id"), nullable=False)
     log_date: Mapped[datetime.date] = mapped_column(Date, nullable=False)
+    # Explicit same-day check-in link. NULL means no check-in exists for this user/date.
+    daily_metric_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("daily_metrics.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
     sets_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON string
     volume_kg: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
@@ -121,6 +133,7 @@ class WorkoutLog(Base):
 
     user: Mapped[User] = relationship(back_populates="logs")
     exercise: Mapped[Exercise] = relationship(lazy="joined")
+    daily_metric: Mapped["DailyMetric | None"] = relationship(back_populates="workout_logs")
 
     __table_args__ = (
         Index("ix_logs_user_date", "user_id", "log_date"),
@@ -151,8 +164,29 @@ class DailyMetric(Base):
     )
 
     user: Mapped[User] = relationship()
+    workout_logs: Mapped[list["WorkoutLog"]] = relationship(back_populates="daily_metric")
 
     __table_args__ = (
         UniqueConstraint("user_id", "date", name="uq_daily_user_date"),
         Index("ix_daily_user_date", "user_id", "date"),
+    )
+
+
+class UserPreferredExercise(Base):
+    """One user's ordered exercise shortcuts; composite PK prevents duplicates."""
+
+    __tablename__ = "user_preferred_exercises"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    exercise_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("exercises.id", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    exercise: Mapped[Exercise] = relationship(lazy="joined")
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "position", name="uq_preferred_user_position"),
     )

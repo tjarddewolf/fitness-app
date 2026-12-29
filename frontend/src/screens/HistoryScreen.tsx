@@ -1,8 +1,16 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, Trash2 } from 'lucide-react'
 import { ExerciseBlock } from '@/components/ExerciseBlock'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import * as api from '@/lib/api'
 import { downloadCsv, workoutsToCsv } from '@/lib/csv'
@@ -25,6 +33,9 @@ export function HistoryScreen() {
   const [to, setTo] = useState('')
   const [preset, setPreset] = useState<Preset | null>(null)
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<HistoryWorkout | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
 
   useEffect(() => {
     let live = true
@@ -58,6 +69,28 @@ export function HistoryScreen() {
 
   const exportCsv = () => {
     downloadCsv('fitboii-history.csv', workoutsToCsv(filtered))
+  }
+
+  const closeDelete = () => {
+    if (deleting) return
+    setDeleteTarget(null)
+    setDeleteError(null)
+  }
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return
+    setDeleting(true)
+    setDeleteError(null)
+    try {
+      await api.deleteWorkout(deleteTarget.id)
+      setWorkouts((current) => current.filter((workout) => workout.id !== deleteTarget.id))
+      setExpandedId((current) => (current === deleteTarget.id ? null : current))
+      setDeleteTarget(null)
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : 'Could not delete workout.')
+    } finally {
+      setDeleting(false)
+    }
   }
 
   return (
@@ -135,31 +168,54 @@ export function HistoryScreen() {
           return (
             <li key={w.id}>
               <div className="overflow-hidden rounded-xl border border-slate-800 bg-[#0f1b33]">
-                <button
-                  type="button"
-                  data-testid={`workout-row-${w.id}`}
-                  aria-expanded={expanded}
-                  onClick={() => setExpandedId(expanded ? null : w.id)}
-                  className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-[#16243f]/50"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate font-medium text-slate-100">{w.name}</span>
-                      <Badge variant="secondary" className="bg-[#16243f] text-slate-400">
-                        {stats.sets} sets
-                      </Badge>
+                <div className="flex items-stretch">
+                  <button
+                    type="button"
+                    data-testid={`workout-row-${w.id}`}
+                    aria-expanded={expanded}
+                    onClick={() => setExpandedId(expanded ? null : w.id)}
+                    className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left hover:bg-[#16243f]/50"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate font-medium text-slate-100">{w.name}</span>
+                        <Badge variant="secondary" className="bg-[#16243f] text-slate-400">
+                          {stats.sets} sets
+                        </Badge>
+                        {w.dailyMetricId && (
+                          <Badge
+                            variant="secondary"
+                            className="bg-emerald-500/10 text-emerald-300"
+                            title="Linked to a daily check-in"
+                          >
+                            ✓ Daily check-in
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="mt-0.5 truncate text-xs text-slate-500">
+                        {w.date} · {formatKg(stats.volume)} kg · {summary}
+                      </div>
                     </div>
-                    <div className="mt-0.5 truncate text-xs text-slate-500">
-                      {w.date} · {formatKg(stats.volume)} kg · {summary}
-                    </div>
-                  </div>
-                  <ChevronDown
-                    className={cn(
-                      'size-4 shrink-0 text-slate-500 transition-transform',
-                      expanded && 'rotate-180',
-                    )}
-                  />
-                </button>
+                    <ChevronDown
+                      className={cn(
+                        'size-4 shrink-0 text-slate-500 transition-transform',
+                        expanded && 'rotate-180',
+                      )}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`delete-workout-${w.id}`}
+                    aria-label={`Delete workout ${w.name} on ${w.date}`}
+                    onClick={() => {
+                      setDeleteTarget(w)
+                      setDeleteError(null)
+                    }}
+                    className="flex w-12 shrink-0 items-center justify-center border-l border-slate-800 text-rose-400 transition-colors hover:bg-rose-500/10 hover:text-rose-300"
+                  >
+                    <Trash2 className="size-4" aria-hidden />
+                  </button>
+                </div>
                 {expanded && (
                   <div className="space-y-3 border-t border-slate-800 p-3">
                     {w.exercises.map((h) => (
@@ -176,6 +232,47 @@ export function HistoryScreen() {
           )
         })}
       </ul>
+
+      <Dialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) closeDelete()
+        }}
+      >
+        <DialogContent className="border-slate-800 bg-[#0f1b33] text-slate-100">
+          <DialogHeader>
+            <DialogTitle>Delete workout?</DialogTitle>
+            <DialogDescription className="text-slate-400">
+              This permanently deletes {deleteTarget?.name ?? 'this workout'} from{' '}
+              {deleteTarget?.date ?? 'this date'}. This cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          {deleteError && (
+            <p role="alert" className="text-sm text-rose-400">
+              {deleteError}
+            </p>
+          )}
+          <DialogFooter className="border-slate-800">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={deleting}
+              onClick={closeDelete}
+              className="border-slate-700 bg-[#16243f] text-slate-200 hover:bg-slate-800"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={deleting}
+              onClick={handleDelete}
+              className="bg-rose-600 text-white hover:bg-rose-500"
+            >
+              {deleting ? 'Deleting…' : 'Delete workout'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

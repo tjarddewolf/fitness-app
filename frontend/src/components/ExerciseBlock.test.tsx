@@ -34,13 +34,24 @@ describe('ExerciseBlock (editing)', () => {
     expect(screen.getByText('1320 kg')).toBeInTheDocument()
   })
 
-  it('renders set inputs with current values', () => {
+  it('hides optional inputs by default and preserves their values when revealed', async () => {
+    const user = userEvent.setup()
     render(<ExerciseBlock workoutExercise={makeWE()} />)
     expect(screen.getByLabelText('Set 1 reps')).toHaveValue('8')
     expect(screen.getByLabelText('Set 1 weight kg')).toHaveValue('82.5')
+    expect(screen.queryByLabelText('Set 1 RIR')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Set 1 rest seconds')).not.toBeInTheDocument()
+
+    const toggle = screen.getByRole('button', { name: 'Optional details' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByLabelText('Set 1 RIR')).toHaveValue('2')
     expect(screen.getByLabelText('Set 1 rest seconds')).toHaveValue('120')
     expect(screen.getByLabelText('Set 2 RIR')).toHaveValue('')
+
+    await user.click(toggle)
+    expect(screen.queryByLabelText('Set 1 RIR')).not.toBeInTheDocument()
   })
 
   it('commits edits through onUpdateSet', async () => {
@@ -129,8 +140,9 @@ describe('ExerciseBlock (collapsed summary)', () => {
     render(
       <ExerciseBlock workoutExercise={makeWE({ done: true, collapsed: true })} onOpenEdit={onOpenEdit} />,
     )
-    expect(screen.getByText('8 × 82.5 kg · RIR 2')).toBeInTheDocument()
-    expect(screen.getByText('8 × 82.5 kg')).toBeInTheDocument()
+    expect(screen.getAllByText('8 × 82.5 kg')).toHaveLength(2)
+    expect(screen.queryByText(/RIR/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Rest/)).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Set 1 reps')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'open to edit' }))
     expect(onOpenEdit).toHaveBeenCalled()
@@ -153,7 +165,8 @@ describe('ExerciseBlock (collapsed summary)', () => {
 describe('ExerciseBlock (read-only, History reuse)', () => {
   it('renders the completed summary without any editing controls', () => {
     render(<ExerciseBlock workoutExercise={makeWE({ done: true })} readOnly />)
-    expect(screen.getByText('8 × 82.5 kg · RIR 2')).toBeInTheDocument()
+    expect(screen.getAllByText('8 × 82.5 kg')).toHaveLength(2)
+    expect(screen.queryByText(/RIR/)).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Set 1 reps')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Add set/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Delete set/ })).not.toBeInTheDocument()

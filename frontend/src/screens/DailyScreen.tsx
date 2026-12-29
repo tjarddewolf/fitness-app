@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { NumberInput } from '@/components/NumberInput'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import * as api from '@/lib/api'
-import type { DailyMetric } from '@/lib/types'
+import type { DailyMetric, HistoryWorkout } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { toISODate } from '@/lib/workout-utils'
 
@@ -35,6 +37,11 @@ export function DailyScreen() {
     notes: '',
   })
   const [loaded, setLoaded] = useState(false)
+  const [workouts, setWorkouts] = useState<HistoryWorkout[] | null>(null)
+  const [workoutsError, setWorkoutsError] = useState<string | null>(null)
+  const [workoutsRetryKey, setWorkoutsRetryKey] = useState(0)
+  const linkedDateRef = useRef<string | null>(null)
+  const workoutRequestRef = useRef(0)
   const [saved, setSaved] = useState(false)
   const [saving, setSaving] = useState(false)
 
@@ -51,6 +58,32 @@ export function DailyScreen() {
     }
   }, [today])
 
+  useEffect(() => {
+    let live = true
+    const requestId = ++workoutRequestRef.current
+    api.listWorkouts({ from: today, to: today })
+      .then((items) => {
+        if (!live || workoutRequestRef.current !== requestId) return
+        setWorkouts(
+          items.map((workout) =>
+            linkedDateRef.current === today
+              ? { ...workout, dailyMetricId: today }
+              : workout,
+          ),
+        )
+        setWorkoutsError(null)
+      })
+      .catch((error: unknown) => {
+        if (!live || workoutRequestRef.current !== requestId) return
+        setWorkouts(null)
+        setWorkoutsError(error instanceof Error ? error.message : 'Could not load workouts.')
+      })
+    return () => {
+      live = false
+      workoutRequestRef.current += 1
+    }
+  }, [today, workoutsRetryKey])
+
   const patch = (p: Partial<DailyMetric>) => {
     setMetric((m) => ({ ...m, ...p }))
     setSaved(false)
@@ -60,7 +93,22 @@ export function DailyScreen() {
     setSaving(true)
     try {
       await api.saveDailyMetric(metric)
+      linkedDateRef.current = metric.date
+      const requestId = ++workoutRequestRef.current
       setSaved(true)
+      try {
+        const items = await api.listWorkouts({ from: today, to: today })
+        if (workoutRequestRef.current === requestId) {
+          setWorkouts(
+            items.map((workout) => ({ ...workout, dailyMetricId: metric.date })),
+          )
+          setWorkoutsError(null)
+        }
+      } catch {
+        if (workoutRequestRef.current === requestId) {
+          setWorkoutsError('Check-in saved, but workouts could not be refreshed.')
+        }
+      }
     } finally {
       setSaving(false)
     }
@@ -185,6 +233,63 @@ export function DailyScreen() {
           </div>
         </Card>
       )}
+
+      <Card className="gap-3 border-slate-800 bg-[#0f1b33] ring-slate-800">
+        <div className="px-4">
+          <h2 className="font-medium text-slate-100">Workouts on this day</h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Same-day workouts link to this check-in when it is saved.
+          </p>
+        </div>
+        {workoutsError ? (
+          <div role="alert" className="space-y-2 px-4 pb-2 text-sm text-rose-400">
+            <p>{workoutsError}</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setWorkoutsError(null)
+                setWorkouts(null)
+                setWorkoutsRetryKey((key) => key + 1)
+              }}
+              className="border-rose-400/50 text-rose-300 hover:bg-rose-500/10"
+            >
+              Retry
+            </Button>
+          </div>
+        ) : workouts === null ? (
+          <p className="px-4 pb-2 text-sm text-slate-500">Loading workouts…</p>
+        ) : workouts.length === 0 ? (
+          <p className="px-4 pb-2 text-sm text-slate-500">No workouts logged on this day.</p>
+        ) : (
+          <ul className="space-y-2 px-4 pb-2">
+            {workouts.map((workout) => (
+              <li
+                key={workout.id}
+                className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-[#16243f] px-3 py-2"
+              >
+                <Link
+                  to="/history"
+                  className="min-w-0 flex-1 text-sm font-medium text-teal-300 hover:text-teal-200"
+                >
+                  <span className="block truncate">{workout.name}</span>
+                  <span className="block truncate text-xs font-normal text-slate-500">
+                    {workout.exercises.map((entry) => entry.exercise.name).join(', ')}
+                  </span>
+                </Link>
+                {workout.dailyMetricId ? (
+                  <Badge variant="secondary" className="bg-emerald-500/10 text-emerald-300">
+                    ✓ Check-in linked
+                  </Badge>
+                ) : (
+                  <span className="text-xs text-slate-500">Save check-in to link</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
     </div>
   )
 }

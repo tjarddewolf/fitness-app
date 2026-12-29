@@ -14,7 +14,8 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # In production, use Alembic migrations instead (see README).
+    # create_all only creates missing tables; existing DB upgrades use the
+    # documented scripts/migrate_feedback.py path (see README).
     if settings.app_env == "development":
         async with engine.begin() as conn:
             await conn.run_sync(models.Base.metadata.create_all)

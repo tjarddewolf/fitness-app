@@ -1,4 +1,5 @@
-import { Check, Info, Plus, X } from 'lucide-react'
+import { useId, useState } from 'react'
+import { Check, ChevronDown, Info, Plus, X } from 'lucide-react'
 import { NumberInput } from '@/components/NumberInput'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -9,8 +10,9 @@ import type { LastSet, WorkoutExercise, WorkoutSet } from '@/lib/types'
 import { exerciseVolume, formatKg } from '@/lib/workout-utils'
 
 function formatSetLine(s: WorkoutSet): string {
-  const base = s.weight_kg > 0 ? `${s.reps} × ${formatKg(s.weight_kg)} kg` : `${s.reps} reps`
-  return s.rir != null ? `${base} · RIR ${s.rir}` : base
+  return s.weight_kg > 0
+    ? `${s.reps} × ${formatKg(s.weight_kg)} kg`
+    : `${s.reps} reps`
 }
 
 interface ExerciseBlockProps {
@@ -44,6 +46,8 @@ export function ExerciseBlock({
   const { exercise, sets, done, collapsed } = we
   const volume = exerciseVolume(we)
   const showSummary = readOnly || collapsed
+  const [optionalOpen, setOptionalOpen] = useState(false)
+  const optionalId = useId()
 
   return (
     <Card
@@ -139,17 +143,30 @@ export function ExerciseBlock({
         </div>
       ) : (
         <div className="px-4">
-          <div className="grid grid-cols-[1fr_1.2fr_0.8fr_0.8fr_auto] items-center gap-2 text-xs text-slate-500">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-expanded={optionalOpen}
+            aria-controls={optionalId}
+            onClick={() => setOptionalOpen((open) => !open)}
+            className="mb-2 h-8 px-0 text-xs text-slate-500 hover:text-slate-300"
+          >
+            Optional details
+            <ChevronDown
+              className={cn('size-3.5 transition-transform', optionalOpen && 'rotate-180')}
+              aria-hidden
+            />
+          </Button>
+          <div className="grid grid-cols-[1fr_1.2fr_auto] items-center gap-2 text-xs text-slate-500">
             <span>Reps</span>
             <span>Weight (kg)</span>
-            <span>RIR</span>
-            <span>Rest (s)</span>
             <span className="size-8" aria-hidden />
           </div>
           {sets.map((s, i) => (
             <div
               key={s.id}
-              className="mt-1.5 grid grid-cols-[1fr_1.2fr_0.8fr_0.8fr_auto] items-center gap-2"
+              className="mt-1.5 grid grid-cols-[1fr_1.2fr_auto] items-center gap-2"
             >
               <NumberInput
                 label={`Set ${i + 1} reps`}
@@ -164,18 +181,6 @@ export function ExerciseBlock({
                 inputMode="decimal"
                 onCommit={(n) => onUpdateSet?.(s.id, { weight_kg: n ?? 0 })}
               />
-              <NumberInput
-                label={`Set ${i + 1} RIR`}
-                value={s.rir}
-                emptyValue={null}
-                onCommit={(n) => onUpdateSet?.(s.id, { rir: n })}
-              />
-              <NumberInput
-                label={`Set ${i + 1} rest seconds`}
-                value={s.rest_s}
-                emptyValue={0}
-                onCommit={(n) => onUpdateSet?.(s.id, { rest_s: n ?? 0 })}
-              />
               <button
                 type="button"
                 aria-label={`Delete set ${i + 1}`}
@@ -186,6 +191,32 @@ export function ExerciseBlock({
               </button>
             </div>
           ))}
+          {optionalOpen && (
+            <div
+              id={optionalId}
+              className="mt-3 space-y-3 rounded-lg border border-slate-800 bg-[#0c1730] p-3"
+            >
+              {sets.map((s, i) => (
+                <div key={s.id} className="grid grid-cols-2 gap-2">
+                  <span className="col-span-2 text-xs font-medium text-slate-500">
+                    Set {i + 1}
+                  </span>
+                  <NumberInput
+                    label={`Set ${i + 1} RIR`}
+                    value={s.rir}
+                    emptyValue={null}
+                    onCommit={(n) => onUpdateSet?.(s.id, { rir: n })}
+                  />
+                  <NumberInput
+                    label={`Set ${i + 1} rest seconds`}
+                    value={s.rest_s}
+                    emptyValue={0}
+                    onCommit={(n) => onUpdateSet?.(s.id, { rest_s: n ?? 0 })}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
           <Button
             type="button"
             variant="outline"

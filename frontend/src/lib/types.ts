@@ -52,6 +52,8 @@ export interface HistoryWorkout {
   name: string
   /** Local ISO date, yyyy-mm-dd. */
   date: string
+  /** Backend daily_metrics UUID; guests use the ISO date. Optional for old local data. */
+  dailyMetricId?: string | null
   exercises: HistoryExercise[]
 }
 

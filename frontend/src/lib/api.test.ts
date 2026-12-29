@@ -133,6 +133,48 @@ describe('guest mode (no token)', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('initializes guest preferences once and preserves an intentional empty list', async () => {
+    const defaults = await api.getPreferredExercises()
+    expect(defaults.map((exercise) => exercise.name)).toEqual([
+      'Romanian deadlift',
+      'Back squat',
+      'Pull-up',
+      'Bench press',
+      'Bulgarian split squat',
+    ])
+
+    await api.savePreferredExercises([])
+    expect(localStorage.getItem('fitboii_guest_preferred_exercises')).toBe('[]')
+    expect(await api.getPreferredExercises()).toEqual([])
+
+    await api.savePreferredExercises([EXERCISE])
+    expect((await api.getPreferredExercises()).map((exercise) => exercise.name)).toEqual([
+      'Bench press',
+    ])
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('links same-day guest check-ins and deletes guest workouts', async () => {
+    await api.saveWorkout(makeWorkout())
+    const [workout] = await api.listWorkouts()
+    expect(workout.dailyMetricId).toBeNull()
+
+    await api.saveDailyMetric({
+      date: workout.date,
+      bodyweight_kg: 82.5,
+      sleep_h: null,
+      calories: null,
+      protein_g: null,
+      recovery: null,
+      notes: '',
+    })
+    expect((await api.listWorkouts())[0].dailyMetricId).toBe(workout.date)
+
+    await api.deleteWorkout(workout.id)
+    expect(await api.listWorkouts()).toEqual([])
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('returns a guest account and refuses account-only operations', async () => {
     expect(await api.getAccount()).toMatchObject({ display_name: 'Guest', is_admin: false })
     expect(await api.listInvites()).toEqual([])
@@ -201,6 +243,7 @@ describe('remote mode (token set)', () => {
             id: 'sess1',
             name: 'Push day',
             log_date: '2026-02-14',
+            daily_metric_id: 'daily1',
             started_at: null,
             duration_s: 3600,
             notes: 'n',
@@ -223,9 +266,36 @@ describe('remote mode (token set)', () => {
     expect(url).toContain('/api/workouts?')
     expect(url).toContain('from_date=2026-01-01')
     expect(url).toContain('to_date=2026-12-31')
-    expect(list[0]).toMatchObject({ id: 'sess1', name: 'Push day', date: '2026-02-14' })
+    expect(list[0]).toMatchObject({
+      id: 'sess1',
+      name: 'Push day',
+      date: '2026-02-14',
+      dailyMetricId: 'daily1',
+    })
     expect(list[0].exercises[0].exercise.name).toBe('Bench press')
     expect(list[0].exercises[0].sets[0]).toMatchObject({ reps: 8, weight_kg: 80, rest_s: 90 })
+  })
+
+  it('deletes a remote workout with the user token', async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
+    await api.deleteWorkout('sess1')
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/workouts/sess1')
+    expect(init.method).toBe('DELETE')
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tok123')
+  })
+
+  it('gets and replaces remote preferred exercises in order', async () => {
+    fetchMock.mockResolvedValue(jsonResponse([EXERCISE]))
+    expect(await api.getPreferredExercises()).toEqual([EXERCISE])
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/me/preferred-exercises')
+
+    fetchMock.mockResolvedValue(jsonResponse([EXERCISE]))
+    await api.savePreferredExercises([EXERCISE])
+    const [url, init] = fetchMock.mock.calls[1]
+    expect(url).toBe('/api/auth/me/preferred-exercises')
+    expect(init.method).toBe('PUT')
+    expect(JSON.parse(init.body as string)).toEqual({ exercise_ids: ['ex1'] })
   })
 
   it('maps 404 to null for prefill and daily lookups', async () => {

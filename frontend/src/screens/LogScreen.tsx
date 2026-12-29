@@ -84,7 +84,7 @@ function SortableExerciseBlock({
 
 export function LogScreen() {
   const [workout, dispatch] = useReducer(workoutReducer, undefined, () => createWorkout())
-  const { settings } = useSettings()
+  const { settings, preferredExercises } = useSettings()
   const defaultRestS = settings.defaultRestS
   const [catalog, setCatalog] = useState<Exercise[]>([])
   const [lastSets, setLastSets] = useState<Record<string, LastSet | null>>({})
@@ -167,7 +167,12 @@ export function LogScreen() {
           onChange={(e) => dispatch({ type: 'setName', name: e.target.value })}
           className="h-10 border-slate-700 bg-[#16243f] text-base font-medium"
         />
-        <ExercisePicker exercises={catalog} onPick={handlePick} searchInputRef={pickerRef} />
+        <ExercisePicker
+          exercises={catalog}
+          onPick={handlePick}
+          preferredExercises={preferredExercises}
+          searchInputRef={pickerRef}
+        />
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="secondary" className="h-7 bg-[#16243f] text-slate-300">
             {stats.done}/{stats.total} done · {stats.sets} sets · {formatKg(stats.volume)} kg

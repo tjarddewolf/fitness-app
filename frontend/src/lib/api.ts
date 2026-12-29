@@ -13,6 +13,7 @@
  */
 import { getToken, storeToken } from './auth'
 import { buildExportCsv, downloadBlob, downloadCsv } from './csv'
+import { DEFAULT_PREFERRED_EXERCISE_NAMES } from './exercises'
 import { DEFAULT_SETTINGS } from './settings-context'
 import type {
   DailyMetric,
@@ -55,6 +56,7 @@ interface ApiWorkoutLogOut {
   exercise_id: string
   exercise_name: string
   log_date: string
+  daily_metric_id?: string | null
   sets: ApiSetEntry[]
   notes: string
   volume_kg: number
@@ -73,6 +75,7 @@ interface ApiWorkoutOut {
   id: string
   name: string
   log_date: string
+  daily_metric_id?: string | null
   started_at: string | null
   duration_s: number | null
   notes: string
@@ -153,6 +156,7 @@ function authed(): boolean {
 const GUEST_WORKOUTS_KEY = 'fitboii_guest_workouts'
 const GUEST_DAILY_KEY = 'fitboii_guest_daily'
 const GUEST_SETTINGS_KEY = 'fitboii_guest_settings'
+const GUEST_PREFERRED_EXERCISES_KEY = 'fitboii_guest_preferred_exercises'
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -168,7 +172,12 @@ function writeJson(key: string, value: unknown): void {
 }
 
 function guestWorkouts(): HistoryWorkout[] {
-  return readJson<HistoryWorkout[]>(GUEST_WORKOUTS_KEY, [])
+  const daily = guestDaily()
+  return readJson<HistoryWorkout[]>(GUEST_WORKOUTS_KEY, []).map((workout) => ({
+    ...workout,
+    // Guest check-ins are keyed by date, so that date is their local link id.
+    dailyMetricId: daily[workout.date] ? workout.date : null,
+  }))
 }
 
 function guestDaily(): Record<string, DailyMetric> {
@@ -203,6 +212,7 @@ function apiWorkoutToHistory(w: ApiWorkoutOut): HistoryWorkout {
     id: w.id,
     name: w.name,
     date: w.log_date,
+    dailyMetricId: w.daily_metric_id ?? null,
     exercises: w.exercises.map((e) => ({
       id: e.id,
       exercise: e.exercise,
@@ -222,6 +232,7 @@ function workoutToHistory(workout: Workout): HistoryWorkout {
     id: crypto.randomUUID(),
     name: workout.name,
     date: toISODate(workout.startedAt),
+    dailyMetricId: null,
     exercises: workout.exercises.map((we) => ({
       id: we.id,
       exercise: we.exercise,
@@ -312,6 +323,17 @@ export async function listWorkouts(opts?: {
   return data.items.map(apiWorkoutToHistory)
 }
 
+export async function deleteWorkout(workoutId: string): Promise<void> {
+  if (!authed()) {
+    writeJson(
+      GUEST_WORKOUTS_KEY,
+      guestWorkouts().filter((workout) => workout.id !== workoutId),
+    )
+    return
+  }
+  await request(`/api/workouts/${encodeURIComponent(workoutId)}`, { method: 'DELETE' })
+}
+
 export async function getLastSet(exerciseId: string): Promise<LastSet | null> {
   if (!authed()) {
     const workouts = [...guestWorkouts()].sort((a, b) => b.date.localeCompare(a.date))
@@ -388,6 +410,49 @@ export async function saveSettings(settings: Settings): Promise<void> {
       default_rest_s: settings.defaultRestS,
       weekly_goal: settings.weeklyGoal,
     }),
+  })
+}
+
+// ---------- preferred exercises ----------
+
+export async function getPreferredExercises(): Promise<Exercise[]> {
+  if (authed()) return request<Exercise[]>('/api/auth/me/preferred-exercises')
+
+  const catalog = await listExercises()
+  const byName = new Map(catalog.map((exercise) => [exercise.name, exercise]))
+  const stored = localStorage.getItem(GUEST_PREFERRED_EXERCISES_KEY)
+  if (stored === null) {
+    const defaults = DEFAULT_PREFERRED_EXERCISE_NAMES.map((name) => byName.get(name)).filter(
+      (exercise): exercise is Exercise => exercise !== undefined,
+    )
+    if (defaults.length !== DEFAULT_PREFERRED_EXERCISE_NAMES.length) {
+      // Leave the key absent so a later complete catalog can retry. Unlike an
+      // intentional empty list, this is an actionable not-ready response.
+      throw new ApiError(503, 'Default exercise catalog is incomplete; retry after it is seeded')
+    }
+    writeJson(
+      GUEST_PREFERRED_EXERCISES_KEY,
+      defaults.map((exercise) => exercise.name),
+    )
+    return defaults
+  }
+  const names = readJson<string[]>(GUEST_PREFERRED_EXERCISES_KEY, [])
+  return names
+    .map((name) => byName.get(name))
+    .filter((exercise): exercise is Exercise => exercise !== undefined)
+}
+
+export async function savePreferredExercises(exercises: Exercise[]): Promise<Exercise[]> {
+  if (!authed()) {
+    writeJson(
+      GUEST_PREFERRED_EXERCISES_KEY,
+      exercises.map((exercise) => exercise.name),
+    )
+    return exercises
+  }
+  return request<Exercise[]>('/api/auth/me/preferred-exercises', {
+    method: 'PUT',
+    body: JSON.stringify({ exercise_ids: exercises.map((exercise) => exercise.id) }),
   })
 }
 

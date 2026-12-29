@@ -41,8 +41,8 @@ export function weeklyVolume(workouts: HistoryWorkout[], now: Date): number {
   return filterWindow(workouts, 7, now).reduce((sum, w) => sum + historyWorkoutStats(w).volume, 0)
 }
 
-/** Number of workout sessions in the last `days` days (default 28 = 4 weeks). */
-export function sessionCount(workouts: HistoryWorkout[], now: Date, days = 28): number {
+/** Number of workout sessions in the last `days` days (default 7 = one week). */
+export function sessionCount(workouts: HistoryWorkout[], now: Date, days = 7): number {
   return filterWindow(workouts, days, now).length
 }
 

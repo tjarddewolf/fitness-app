@@ -30,6 +30,26 @@ uvicorn app.main:app --reload        # dev mode auto-creates tables
 
 Interactive API docs: http://localhost:8000/docs
 
+## Database schema upgrades
+
+`create_all()` creates missing tables but does **not** alter existing tables. Before
+running an updated app against an existing database, back it up and run the
+schema migration with the app stopped:
+
+```sh
+set -a && source .env && set +a
+PSQL_URL="${DATABASE_URL/postgresql+asyncpg:/postgresql:}"
+pg_dump "$PSQL_URL" --format=custom --file=/tmp/fitboii-before-feedback.dump
+.venv/bin/python scripts/migrate_feedback.py
+```
+
+This migration is idempotent. It adds the daily-check-in foreign key and
+preferred-exercise structures, backfills same-day links, and initializes the five
+default preferences only when all five catalog rows exist. If the catalog is
+incomplete, initialization remains pending; seed the catalog and rerun the same
+command (or reload preferences through the API). An intentional empty preference
+list is never repopulated.
+
 ## Tests
 
 ```sh
@@ -47,8 +67,9 @@ Tests run on SQLite, no Postgres needed.
    doas -u postgres createdb -O fitness fitness
    ```
 3. Create tables: run the server once with `APP_ENV=development`
-   (auto-creates tables), then switch back to `production`.
-   Alembic migrations can be added later.
+   (auto-creates missing tables), then switch back to `production`.
+   For later schema changes, run the documented migration script before
+   restarting the app; `create_all()` does not alter existing tables.
 4. Run under OpenBSD's `rc.d`, behind `relayd`/`httpd` as a TLS-terminating
    reverse proxy to `uvicorn` bound to 127.0.0.1:8000.
 5. Set in `.env`:
