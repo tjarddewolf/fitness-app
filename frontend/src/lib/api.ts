@@ -3,7 +3,10 @@ import type {
   Exercise,
   HistoryExercise,
   HistoryWorkout,
+  InviteLink,
   LastSet,
+  Settings,
+  UserAccount,
   Workout,
   WorkoutSet,
 } from './types'
@@ -174,3 +177,78 @@ function seedDailyMetrics(): void {
   }
 }
 seedDailyMetrics()
+
+// --- Account / invites / settings stubs (§7.8 wires these to the backend) ---
+
+const STUB_USER: UserAccount = {
+  id: 'stub-user-1',
+  email: 'tjard@example.com',
+  display_name: 'Tjard',
+  is_admin: true,
+}
+
+export async function getAccount(): Promise<UserAccount> {
+  // §7.8: GET /api/me (or reuse the JWT user).
+  return STUB_USER
+}
+
+export async function changePassword(_current: string, _next: string): Promise<void> {
+  // §7.8: POST /api/me/password. Stub always succeeds.
+}
+
+function isoDaysFromNow(days: number): string {
+  const d = new Date()
+  d.setDate(d.getDate() + days)
+  return d.toISOString()
+}
+
+/** In-memory invite store; signup links look like {frontend}/register/{token}. */
+const inviteStore: InviteLink[] = [
+  {
+    id: 'inv-1',
+    token: 'sampletokenactive1234567890',
+    created_at: isoDaysFromNow(-1),
+    expires_at: isoDaysFromNow(2), // backend TTL is 72h
+    used_at: null,
+  },
+  {
+    id: 'inv-2',
+    token: 'sampletokenused1234567890ab',
+    created_at: isoDaysFromNow(-10),
+    expires_at: isoDaysFromNow(-7),
+    used_at: isoDaysFromNow(-9),
+  },
+]
+
+export async function listInvites(): Promise<InviteLink[]> {
+  // §7.8: GET /api/invites (admin only).
+  return [...inviteStore]
+}
+
+export async function createInvite(): Promise<InviteLink> {
+  // §7.8: POST /api/invites (admin only).
+  const now = new Date()
+  const expires = new Date(now)
+  expires.setHours(expires.getHours() + 72)
+  const invite: InviteLink = {
+    id: `inv-${inviteStore.length + 1}`,
+    token: crypto.randomUUID().replace(/-/g, ''),
+    created_at: now.toISOString(),
+    expires_at: expires.toISOString(),
+    used_at: null,
+  }
+  inviteStore.push(invite)
+  return invite
+}
+
+let settingsStore: Settings = { units: 'kg', defaultRestS: 90, weeklyGoal: 3 }
+
+export async function getSettings(): Promise<Settings> {
+  // §7.8: GET /api/me/settings.
+  return { ...settingsStore }
+}
+
+export async function saveSettings(settings: Settings): Promise<void> {
+  // §7.8: PUT /api/me/settings.
+  settingsStore = { ...settings }
+}

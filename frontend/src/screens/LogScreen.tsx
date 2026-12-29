@@ -34,12 +34,10 @@ import {
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import * as api from '@/lib/api'
+import { useSettings } from '@/lib/settings-context'
 import type { Exercise, LastSet, WorkoutExercise, WorkoutSet } from '@/lib/types'
 import { createWorkout, workoutReducer } from '@/lib/workout'
 import { formatElapsed, formatKg, workoutStats } from '@/lib/workout-utils'
-
-// §7.7: replace with the user's default rest setting.
-const DEFAULT_REST_S = 90
 
 interface SortableExerciseBlockProps {
   workoutExercise: WorkoutExercise
@@ -86,6 +84,8 @@ function SortableExerciseBlock({
 
 export function LogScreen() {
   const [workout, dispatch] = useReducer(workoutReducer, undefined, () => createWorkout())
+  const { settings } = useSettings()
+  const defaultRestS = settings.defaultRestS
   const [catalog, setCatalog] = useState<Exercise[]>([])
   const [lastSets, setLastSets] = useState<Record<string, LastSet | null>>({})
   const [nowMs, setNowMs] = useState(() => Date.now())
@@ -122,7 +122,7 @@ export function LogScreen() {
   const handlePick = async (exercise: Exercise) => {
     // Prefill reps+kg from the last set of the previous session (DESIGN.md §4.1).
     const lastSet = await api.getLastSet(exercise.id)
-    dispatch({ type: 'addExercise', exercise, prefill: lastSet, defaultRestS: DEFAULT_REST_S })
+    dispatch({ type: 'addExercise', exercise, prefill: lastSet, defaultRestS })
     setLastSets((prev) => ({ ...prev, [exercise.id]: lastSet }))
   }
 
@@ -131,7 +131,7 @@ export function LogScreen() {
       type: 'addSet',
       exerciseId: we.id,
       prefill: lastSets[we.exercise.id] ?? null,
-      defaultRestS: DEFAULT_REST_S,
+      defaultRestS,
     })
   }
 
