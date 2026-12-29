@@ -7,6 +7,7 @@ import {
   CATEGORY_DOT_CLASS,
   categoryOf,
   filterExercises,
+  prioritizeExercises,
   type Category,
 } from '@/lib/exercises'
 import type { Exercise } from '@/lib/types'
@@ -57,7 +58,9 @@ export function ExercisePicker({ exercises, onPick, searchInputRef, id }: Exerci
   const [bodyPart, setBodyPart] = useState<string>('All')
   const containerRef = useRef<HTMLDivElement>(null)
 
-  const results = filterExercises(exercises, { search, category, bodyPart }).slice(0, RESULT_LIMIT)
+  const results = prioritizeExercises(
+    filterExercises(exercises, { search, category, bodyPart }),
+  ).slice(0, RESULT_LIMIT)
 
   // Clicking outside closes the dropdown.
   useEffect(() => {

@@ -5,6 +5,8 @@ import {
   CATEGORY_BY_BODY_PART,
   categoryOf,
   filterExercises,
+  PINNED_EXERCISE_NAMES,
+  prioritizeExercises,
 } from './exercises'
 import type { Exercise } from './types'
 
@@ -74,6 +76,35 @@ describe('categoryOf', () => {
 
   it('exposes the four categories in design order', () => {
     expect(CATEGORIES).toEqual(['Push', 'Pull', 'Legs', 'Core'])
+  })
+})
+
+describe('prioritizeExercises', () => {
+  it('puts the five requested exercises first in order, then preserves the rest', () => {
+    const catalog = [
+      ex('Other first', 'Chest'),
+      ex('Bench press', 'Chest'),
+      ex('Pull-up', 'Lats'),
+      ex('Romanian deadlift', 'Hamstrings'),
+      ex('Back squat', 'Quadriceps'),
+      ex('Bulgarian split squat', 'Quadriceps'),
+      ex('Other last', 'Glutes'),
+    ]
+
+    const result = prioritizeExercises(catalog)
+    expect(result.slice(0, 5).map((exercise) => exercise.name)).toEqual([
+      ...PINNED_EXERCISE_NAMES,
+    ])
+    expect(result.slice(5).map((exercise) => exercise.name)).toEqual([
+      'Other first',
+      'Other last',
+    ])
+    expect(new Set(result.map((exercise) => exercise.id)).size).toBe(catalog.length)
+  })
+
+  it('handles missing pinned exercises without adding placeholders', () => {
+    const result = prioritizeExercises([ex('Back squat', 'Quadriceps'), ex('Other', 'Chest')])
+    expect(result.map((exercise) => exercise.name)).toEqual(['Back squat', 'Other'])
   })
 })
 

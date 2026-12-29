@@ -25,6 +25,26 @@ export type Category = 'Push' | 'Pull' | 'Legs' | 'Core'
 
 export const CATEGORIES: Category[] = ['Push', 'Pull', 'Legs', 'Core']
 
+/** Frequently used exercises, in the order requested for the picker menu.
+ *  Names match the canonical rows in data/exercises.csv.gz. "Split squat"
+ *  maps to the catalog's general Bulgarian split squat entry. */
+export const PINNED_EXERCISE_NAMES = [
+  'Romanian deadlift',
+  'Back squat',
+  'Pull-up',
+  'Bench press',
+  'Bulgarian split squat',
+] as const
+
+/** Put pinned exercises first without duplicating them in the remaining list. */
+export function prioritizeExercises(exercises: Exercise[]): Exercise[] {
+  const pinned = PINNED_EXERCISE_NAMES.map((name) =>
+    exercises.find((exercise) => exercise.name === name),
+  ).filter((exercise): exercise is Exercise => exercise !== undefined)
+  const pinnedNames = new Set(pinned.map((exercise) => exercise.name))
+  return [...pinned, ...exercises.filter((exercise) => !pinnedNames.has(exercise.name))]
+}
+
 /** Category derived from body part (DESIGN.md §4.1). "Quads" in the design = "Quadriceps" in the data. */
 export const CATEGORY_BY_BODY_PART: Record<string, Category> = {
   Chest: 'Push',

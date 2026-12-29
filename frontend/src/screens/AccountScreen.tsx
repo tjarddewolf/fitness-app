@@ -45,6 +45,7 @@ export function AccountScreen() {
   // null until persisted settings have loaded, so NumberInputs mount with
   // the persisted values (they keep local text state from mount).
   const [form, setForm] = useState<Settings | null>(null)
+  const [settingsError, setSettingsError] = useState<string | null>(null)
   const [settingsSaved, setSettingsSaved] = useState(false)
 
   // Export
@@ -58,14 +59,36 @@ export function AccountScreen() {
 
   useEffect(() => {
     let live = true
-    Promise.all([api.getAccount(), api.listInvites(), api.getSettings()]).then(
-      ([acc, inv, s]) => {
+
+    // Settings and account data are independent: an admin-only invite failure
+    // must never prevent a member's settings from loading.
+    api.getSettings()
+      .then((s) => {
+        if (live) setForm(s)
+      })
+      .catch((err: unknown) => {
+        if (live) {
+          setSettingsError(err instanceof Error ? err.message : 'Could not load settings.')
+        }
+      })
+
+    api.getAccount()
+      .then((acc) => {
         if (!live) return
         setAccount(acc)
-        setInvites(inv)
-        setForm(s)
-      },
-    )
+        if (!acc.is_admin) return
+        api.listInvites()
+          .then((inv) => {
+            if (live) setInvites(inv)
+          })
+          .catch(() => {
+            // Invites are optional here; account and settings remain usable.
+          })
+      })
+      .catch(() => {
+        // Account details are independent of the settings form as well.
+      })
+
     return () => {
       live = false
     }
@@ -291,7 +314,12 @@ export function AccountScreen() {
           <h2 className="font-medium text-slate-100">Settings</h2>
         </div>
         {form === null ? (
-          <p className="px-4 pb-2 text-sm text-slate-500">Loading…</p>
+          <p
+            className={`px-4 pb-2 text-sm ${settingsError ? 'text-rose-400' : 'text-slate-500'}`}
+            role={settingsError ? 'alert' : undefined}
+          >
+            {settingsError ?? 'Loading…'}
+          </p>
         ) : (
           <div className="space-y-3 px-4">
             <div>

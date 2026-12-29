@@ -173,6 +173,19 @@ describe('AccountScreen (logged in)', () => {
     })
   })
 
+  it('loads settings for a non-admin without requesting admin invites', async () => {
+    mockedApi.getAccount.mockResolvedValue({ ...ACCOUNT, is_admin: false })
+    mockedApi.getSettings.mockResolvedValue({ units: 'lbs', defaultRestS: 120, weeklyGoal: 5 })
+    mockedApi.listInvites.mockRejectedValue(new Error('Admin only'))
+
+    renderScreen(<AccountScreen />)
+
+    expect(await screen.findByLabelText('Default rest (s)')).toHaveValue('120')
+    expect(screen.getByLabelText('Weekly session goal')).toHaveValue('5')
+    expect(mockedApi.listInvites).not.toHaveBeenCalled()
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
+  })
+
   it('exports the default 3-month range via the api', async () => {
     const user = userEvent.setup()
     renderScreen(<AccountScreen />)

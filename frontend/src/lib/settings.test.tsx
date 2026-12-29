@@ -2,6 +2,8 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/lib/api'
+import { AuthProvider } from './auth-provider'
+import { useAuth } from './auth'
 import { SettingsProvider } from './settings'
 import { useSettings } from './settings-context'
 
@@ -19,6 +21,15 @@ function Probe() {
         save
       </button>
     </div>
+  )
+}
+
+function LoginProbe() {
+  const { login } = useAuth()
+  return (
+    <button type="button" onClick={() => login('new-token')}>
+      log in
+    </button>
   )
 }
 
@@ -55,5 +66,26 @@ describe('settings context', () => {
       weeklyGoal: 5,
     })
     expect(screen.getByTestId('rest')).toHaveTextContent('120')
+  })
+
+  it('reloads persisted settings after login instead of keeping guest defaults', async () => {
+    vi.mocked(api.getSettings)
+      .mockResolvedValueOnce({ units: 'kg', defaultRestS: 90, weeklyGoal: 3 })
+      .mockResolvedValueOnce({ units: 'lbs', defaultRestS: 150, weeklyGoal: 5 })
+    const user = userEvent.setup()
+    render(
+      <AuthProvider>
+        <SettingsProvider>
+          <Probe />
+          <LoginProbe />
+        </SettingsProvider>
+      </AuthProvider>,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('rest')).toHaveTextContent('90'))
+    await user.click(screen.getByRole('button', { name: 'log in' }))
+
+    await waitFor(() => expect(screen.getByTestId('rest')).toHaveTextContent('150'))
+    expect(api.getSettings).toHaveBeenCalledTimes(2)
   })
 })

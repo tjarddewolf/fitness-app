@@ -45,6 +45,32 @@ describe('ExercisePicker', () => {
     expect(screen.getByRole('button', { name: 'Quadriceps' })).toBeInTheDocument()
   })
 
+  it('shows the five pinned exercises first, then the remaining catalog', async () => {
+    const user = userEvent.setup()
+    const catalog = [
+      ex('6', 'Other first', 'Chest'),
+      ex('7', 'Bench press', 'Chest'),
+      ex('8', 'Pull-up', 'Lats'),
+      ex('9', 'Romanian deadlift', 'Hamstrings'),
+      ex('10', 'Back squat', 'Quadriceps'),
+      ex('11', 'Bulgarian split squat', 'Quadriceps'),
+      ex('12', 'Other last', 'Glutes'),
+    ]
+    render(<ExercisePicker exercises={catalog} onPick={vi.fn()} />)
+
+    await user.click(screen.getByRole('combobox', { name: 'Search exercises' }))
+    const options = screen.getAllByRole('option')
+    expect(options.slice(0, 5).map((option) => option.textContent)).toEqual([
+      expect.stringContaining('Romanian deadlift'),
+      expect.stringContaining('Back squat'),
+      expect.stringContaining('Pull-up'),
+      expect.stringContaining('Bench press'),
+      expect.stringContaining('Bulgarian split squat'),
+    ])
+    expect(options[5]).toHaveTextContent('Other first')
+    expect(options[6]).toHaveTextContent('Other last')
+  })
+
   it('filters results by search text, case-insensitively', async () => {
     const user = userEvent.setup()
     const { input } = setup()
