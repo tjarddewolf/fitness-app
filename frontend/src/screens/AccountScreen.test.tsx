@@ -9,6 +9,7 @@ import { storeToken } from '@/lib/auth'
 import { AuthProvider } from '@/lib/auth-provider'
 import { SettingsProvider } from '@/lib/settings'
 import type { Exercise, InviteLink } from '@/lib/types'
+import { MAX_PREFERRED_EXERCISES } from '@/lib/exercises'
 import { daysAgoISO } from '@/lib/progress'
 import { toISODate } from '@/lib/workout-utils'
 
@@ -371,6 +372,46 @@ describe('AccountScreen preferred exercises', () => {
         within(screen.getByRole('list', { name: 'Preferred exercises' })).getAllByRole('listitem'),
       ).toHaveLength(1),
     )
+  })
+
+  it('allows remove-then-add at the 15-exercise limit', async () => {
+    const limitPreferences = Array.from({ length: MAX_PREFERRED_EXERCISES }, (_, index) =>
+      exercise(`limit-${index}`, `Limit ${index}`),
+    )
+    const extra = exercise('extra', 'Extra exercise')
+    mockedApi.getPreferredExercises.mockResolvedValue(limitPreferences)
+    mockedApi.listExercises.mockResolvedValue([...limitPreferences, extra])
+    const user = userEvent.setup()
+    renderPreferences()
+
+    const list = await screen.findByRole('list', { name: 'Preferred exercises' })
+    expect(within(list).getAllByRole('listitem')).toHaveLength(MAX_PREFERRED_EXERCISES)
+    expect(screen.getByTestId('preference-count')).toHaveTextContent('15/15')
+    expect(screen.getByText(/Maximum of 15 reached/)).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Search exercises' })).not.toBeInTheDocument()
+
+    const remove = screen.getByRole('button', { name: 'Remove Limit 0 from preferred exercises' })
+    expect(remove).toBeEnabled()
+    await user.click(remove)
+    await waitFor(() =>
+      expect(mockedApi.savePreferredExercises).toHaveBeenLastCalledWith(
+        limitPreferences.slice(1),
+      ),
+    )
+    await waitFor(() => expect(screen.getByTestId('preference-count')).toHaveTextContent('14/15'))
+
+    const input = screen.getByRole('combobox', { name: 'Search exercises' })
+    await user.click(input)
+    await user.type(input, 'Extra exercise')
+    await user.click(await screen.findByRole('option', { name: /Extra exercise/ }))
+    await waitFor(() =>
+      expect(mockedApi.savePreferredExercises).toHaveBeenLastCalledWith([
+        ...limitPreferences.slice(1),
+        extra,
+      ]),
+    )
+    await waitFor(() => expect(screen.getByTestId('preference-count')).toHaveTextContent('15/15'))
+    expect(screen.queryByRole('combobox', { name: 'Search exercises' })).not.toBeInTheDocument()
   })
 
   it('preserves an intentionally empty preference list', async () => {

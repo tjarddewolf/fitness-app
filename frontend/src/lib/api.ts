@@ -13,7 +13,7 @@
  */
 import { getToken, storeToken } from './auth'
 import { buildExportCsv, downloadBlob, downloadCsv } from './csv'
-import { DEFAULT_PREFERRED_EXERCISE_NAMES } from './exercises'
+import { DEFAULT_PREFERRED_EXERCISE_NAMES, MAX_PREFERRED_EXERCISES } from './exercises'
 import { DEFAULT_SETTINGS } from './settings-context'
 import type {
   DailyMetric,
@@ -443,6 +443,9 @@ export async function getPreferredExercises(): Promise<Exercise[]> {
 }
 
 export async function savePreferredExercises(exercises: Exercise[]): Promise<Exercise[]> {
+  if (exercises.length > MAX_PREFERRED_EXERCISES) {
+    throw new ApiError(422, `You can choose up to ${MAX_PREFERRED_EXERCISES} preferred exercises.`)
+  }
   if (!authed()) {
     writeJson(
       GUEST_PREFERRED_EXERCISES_KEY,

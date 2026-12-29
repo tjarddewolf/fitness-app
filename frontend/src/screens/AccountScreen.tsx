@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import * as api from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { MAX_PREFERRED_EXERCISES } from '@/lib/exercises'
 import { daysAgoISO } from '@/lib/progress'
 import { useSettings } from '@/lib/settings-context'
 import type { Exercise, InviteLink, Settings, UserAccount } from '@/lib/types'
@@ -138,6 +139,10 @@ export function AccountScreen() {
   }
 
   const updatePreferences = async (next: Exercise[]) => {
+    if (next.length > MAX_PREFERRED_EXERCISES) {
+      setPreferencesError(`You can choose up to ${MAX_PREFERRED_EXERCISES} preferred exercises.`)
+      return
+    }
     setPreferencesSaving(true)
     setPreferencesError(null)
     try {
@@ -152,6 +157,7 @@ export function AccountScreen() {
   }
 
   const handleAddPreferred = (exercise: Exercise) => {
+    if (preferredExercises.length >= MAX_PREFERRED_EXERCISES) return
     const exists = preferredExercises.some(
       (item) => item.id === exercise.id || item.name === exercise.name,
     )
@@ -210,6 +216,7 @@ export function AccountScreen() {
         : 'border-slate-700 bg-[#16243f] text-slate-300 hover:bg-slate-800',
     )
 
+  const preferenceLimitReached = preferredExercises.length >= MAX_PREFERRED_EXERCISES
   const availableExercises = catalog.filter(
     (exercise) =>
       !preferredExercises.some(
@@ -332,9 +339,17 @@ export function AccountScreen() {
 
       <Card className="gap-3 border-slate-800 bg-[#0f1b33] ring-slate-800">
         <div className="px-4">
-          <h2 className="font-medium text-slate-100">Preferred exercises</h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-medium text-slate-100">Preferred exercises</h2>
+            {preferencesStatus === 'ready' && (
+              <span data-testid="preference-count" className="text-xs text-slate-500">
+                {preferredExercises.length}/{MAX_PREFERRED_EXERCISES}
+              </span>
+            )}
+          </div>
           <p className="mt-0.5 text-xs text-slate-500">
-            Shown first in the exercise menu. Changes save automatically.
+            Shown first in the exercise menu. Add up to {MAX_PREFERRED_EXERCISES}; changes save
+            automatically.
           </p>
         </div>
         {preferencesStatus === 'loading' ? (
@@ -359,18 +374,24 @@ export function AccountScreen() {
           </div>
         ) : (
           <>
-        <fieldset disabled={preferencesSaving} className="px-4 disabled:opacity-60">
-          <Label htmlFor="preferred-exercise-search" className="text-xs text-slate-400">
-            Add preferred exercise
-          </Label>
-          <div className="mt-1.5">
-            <ExercisePicker
-              id="preferred-exercise-search"
-              exercises={availableExercises}
-              onPick={handleAddPreferred}
-            />
-          </div>
-        </fieldset>
+        {preferenceLimitReached ? (
+          <p role="status" className="px-4 text-sm text-amber-300">
+            Maximum of {MAX_PREFERRED_EXERCISES} reached. Remove one to add another.
+          </p>
+        ) : (
+          <fieldset disabled={preferencesSaving} className="px-4 disabled:opacity-60">
+            <Label htmlFor="preferred-exercise-search" className="text-xs text-slate-400">
+              Add preferred exercise
+            </Label>
+            <div className="mt-1.5">
+              <ExercisePicker
+                id="preferred-exercise-search"
+                exercises={availableExercises}
+                onPick={handleAddPreferred}
+              />
+            </div>
+          </fieldset>
+        )}
         {preferencesError && (
           <p role="alert" className="px-4 text-sm text-rose-400">
             {preferencesError}

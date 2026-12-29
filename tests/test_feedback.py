@@ -304,3 +304,28 @@ async def test_incomplete_default_catalog_remains_retryable(client):
             )
         ).scalar_one()
         assert user.preferred_exercises_initialized is True
+
+
+@pytest.mark.anyio
+async def test_preferred_exercises_accepts_15_and_rejects_16_without_changes(client, user_token):
+    exercise_ids = [
+        await make_exercise(client, user_token, f"Limit exercise {index}")
+        for index in range(16)
+    ]
+    response = await client.put(
+        "/api/auth/me/preferred-exercises",
+        json={"exercise_ids": exercise_ids[:15]},
+        headers=auth(user_token),
+    )
+    assert response.status_code == 200, response.text
+    assert len(response.json()) == 15
+
+    response = await client.put(
+        "/api/auth/me/preferred-exercises",
+        json={"exercise_ids": exercise_ids},
+        headers=auth(user_token),
+    )
+    assert response.status_code == 422
+
+    response = await client.get("/api/auth/me/preferred-exercises", headers=auth(user_token))
+    assert [item["id"] for item in response.json()] == exercise_ids[:15]

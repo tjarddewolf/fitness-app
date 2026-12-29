@@ -122,10 +122,15 @@ class SettingsOut(SettingsIn):
     pass
 
 
+MAX_PREFERRED_EXERCISES = 15
+
+
 class PreferredExercisesIn(BaseModel):
     """Complete ordered replacement; an empty list intentionally clears preferences."""
 
-    exercise_ids: list[uuid.UUID] = []
+    exercise_ids: list[uuid.UUID] = Field(
+        default_factory=list, max_length=MAX_PREFERRED_EXERCISES
+    )
 
 
 class PasswordChangeIn(BaseModel):

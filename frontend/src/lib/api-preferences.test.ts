@@ -54,4 +54,19 @@ describe('guest preferred-exercise initialization', () => {
     expect(await api.getPreferredExercises()).toEqual([])
     expect(localStorage.getItem('fitboii_guest_preferred_exercises')).toBe('[]')
   })
+
+  it('accepts 15 and rejects 16 without overwriting the saved list', async () => {
+    const fifteen = Array.from({ length: 15 }, (_, index) => exercise(`Exercise ${index}`))
+    await api.savePreferredExercises(fifteen)
+    expect(
+      JSON.parse(localStorage.getItem('fitboii_guest_preferred_exercises') ?? '[]'),
+    ).toHaveLength(15)
+
+    await expect(
+      api.savePreferredExercises([...fifteen, exercise('Exercise 15')]),
+    ).rejects.toMatchObject({ status: 422 })
+    expect(
+      JSON.parse(localStorage.getItem('fitboii_guest_preferred_exercises') ?? '[]'),
+    ).toHaveLength(15)
+  })
 })

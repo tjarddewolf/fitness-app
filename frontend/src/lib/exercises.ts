@@ -25,6 +25,8 @@ export type Category = 'Push' | 'Pull' | 'Legs' | 'Core'
 
 export const CATEGORIES: Category[] = ['Push', 'Pull', 'Legs', 'Core']
 
+export const MAX_PREFERRED_EXERCISES = 15
+
 /** Initial per-user shortcuts, in order. Names match canonical catalog rows. */
 export const DEFAULT_PREFERRED_EXERCISE_NAMES = [
   'Romanian deadlift',
