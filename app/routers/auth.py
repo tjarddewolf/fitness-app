@@ -1,0 +1,102 @@
+"""Auth endpoints: invite-only registration, login, invite management."""
+import datetime
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.database import get_db
+from app.models import InviteLink, User
+from app.schemas import InviteOut, LoginRequest, RegisterRequest, TokenResponse, UserOut
+from app.security import (
+    create_access_token,
+    get_current_user,
+    hash_password,
+    new_invite_token,
+    require_admin,
+    verify_password,
+)
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+settings = get_settings()
+
+
+@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
+    """Register via an invite token (the link you shared). One token = one account."""
+    invite = (
+        await db.execute(select(InviteLink).where(InviteLink.token == body.token))
+    ).scalar_one_or_none()
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if invite is None or invite.used_at is not None or invite.expires_at < now:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Invalid or expired invite")
+
+    user = User(
+        email=body.email.lower(),
+        display_name=body.display_name,
+        hashed_password=hash_password(body.password),
+        is_admin=False,
+    )
+    db.add(user)
+    invite.used_at = now
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="Email already registered")
+    await db.refresh(invite)
+    invite.used_by = user.id
+    await db.commit()
+
+    return TokenResponse(
+        access_token=create_access_token(user.id), user_id=user.id, display_name=user.display_name
+    )
+
+
+@router.post("/login", response_model=TokenResponse)
+async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)):
+    user = (
+        await db.execute(select(User).where(User.email == body.email.lower()))
+    ).scalar_one_or_none()
+    if user is None or not verify_password(body.password, user.hashed_password):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+    return TokenResponse(
+        access_token=create_access_token(user.id), user_id=user.id, display_name=user.display_name
+    )
+
+
+@router.get("/me", response_model=UserOut)
+async def me(user: User = Depends(get_current_user)):
+    return user
+
+
+# --- Invite management: admin only ---
+
+
+@router.post("/invites", response_model=InviteOut, status_code=status.HTTP_201_CREATED)
+async def create_invite(
+    ttl_hours: int | None = None,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    invite = InviteLink(
+        token=new_invite_token(),
+        created_by=admin.id,
+        expires_at=datetime.datetime.now(datetime.timezone.utc)
+        + datetime.timedelta(hours=ttl_hours or settings.invite_token_ttl_hours),
+    )
+    db.add(invite)
+    await db.commit()
+    await db.refresh(invite)
+    return invite
+
+
+@router.get("/invites", response_model=list[InviteOut])
+async def list_invites(
+    admin: User = Depends(require_admin), db: AsyncSession = Depends(get_db)
+):
+    result = await db.execute(select(InviteLink).order_by(InviteLink.expires_at.desc()))
+    return result.scalars().all()
