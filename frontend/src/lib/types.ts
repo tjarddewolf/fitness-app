@@ -54,3 +54,16 @@ export interface HistoryWorkout {
   date: string
   exercises: HistoryExercise[]
 }
+
+/** Daily check-in (DESIGN.md §4.3/§6; backend `daily_metrics` table arrives in §8). */
+export interface DailyMetric {
+  /** Local ISO date yyyy-mm-dd, unique per day. */
+  date: string
+  bodyweight_kg: number | null
+  sleep_h: number | null
+  calories: number | null
+  protein_g: number | null
+  /** 1–5; 1 = 😄 best … 5 = 😖 worst (see RECOVERY_OPTIONS in DailyScreen). */
+  recovery: number | null
+  notes: string
+}
