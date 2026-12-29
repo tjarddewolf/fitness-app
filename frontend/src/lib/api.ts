@@ -144,33 +144,3 @@ export async function saveDailyMetric(metric: DailyMetric): Promise<void> {
   // §8: upsert into daily_metrics on the unique date.
   dailyStore.set(metric.date, { ...metric })
 }
-
-export async function listDailyMetrics(): Promise<DailyMetric[]> {
-  // §8: GET /api/daily (list all).
-  return [...dailyStore.values()].sort((a, b) => a.date.localeCompare(b.date))
-}
-
-/** Seed a few past days so Progress has data to chart in dev. Today is left empty. */
-function seedDailyMetrics(): void {
-  const seeds: Array<[number, Partial<DailyMetric>]> = [
-    [24, { bodyweight_kg: 83.1, sleep_h: 7, calories: 2300, protein_g: 170, recovery: 2 }],
-    [17, { bodyweight_kg: 82.6, sleep_h: 6.5, calories: 2400, protein_g: 165, recovery: 3 }],
-    [10, { bodyweight_kg: 82.5, sleep_h: 7.5, calories: 2200, protein_g: 180, recovery: 2 }],
-    [6, { bodyweight_kg: null, sleep_h: 8, calories: 2100, protein_g: 160, recovery: 1 }],
-    [3, { bodyweight_kg: 81.9, sleep_h: 7, calories: 2250, protein_g: 175, recovery: 2 }],
-  ]
-  for (const [days, patch] of seeds) {
-    const date = daysAgo(days)
-    dailyStore.set(date, {
-      date,
-      bodyweight_kg: null,
-      sleep_h: null,
-      calories: null,
-      protein_g: null,
-      recovery: null,
-      notes: '',
-      ...patch,
-    })
-  }
-}
-seedDailyMetrics()
