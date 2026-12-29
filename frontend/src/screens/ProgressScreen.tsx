@@ -10,6 +10,7 @@ import {
 } from 'recharts'
 import { Card } from '@/components/ui/card'
 import * as api from '@/lib/api'
+import { useSettings } from '@/lib/settings-context'
 import type { DailyMetric, HistoryWorkout } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import {
@@ -53,6 +54,7 @@ const dateTick = (d: string) => d.slice(5)
 export function ProgressScreen() {
   // Fixed at mount (lazy initializer keeps render pure).
   const [now] = useState(() => new Date())
+  const { settings } = useSettings()
   const [workouts, setWorkouts] = useState<HistoryWorkout[] | null>(null)
   const [metrics, setMetrics] = useState<DailyMetric[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -98,7 +100,7 @@ export function ProgressScreen() {
             <StatCard
               label="Sessions"
               value={String(sessionCount(workouts, now))}
-              sub="last 4 weeks"
+              sub={`last 4 weeks · goal ${settings.weeklyGoal * 4}`}
             />
           </div>
 

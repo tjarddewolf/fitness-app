@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { LogScreen } from './LogScreen'
 import * as api from '@/lib/api'
+import { SettingsProvider } from '@/lib/settings'
 import type { Exercise } from '@/lib/types'
 import { defaultWorkoutName } from '@/lib/workout-utils'
 
@@ -11,6 +12,8 @@ vi.mock('@/lib/api', () => ({
   listExercises: vi.fn(),
   getLastSet: vi.fn(),
   saveWorkout: vi.fn(),
+  getSettings: vi.fn(),
+  saveSettings: vi.fn(),
 }))
 
 const CATALOG: Exercise[] = [
@@ -61,6 +64,8 @@ beforeEach(() => {
     id === 'ex-1' ? { reps: 8, weight_kg: 82.5 } : null,
   )
   mockedApi.saveWorkout.mockResolvedValue(undefined)
+  mockedApi.getSettings.mockResolvedValue({ units: 'kg', defaultRestS: 90, weeklyGoal: 3 })
+  mockedApi.saveSettings.mockResolvedValue(undefined)
 })
 
 describe('LogScreen', () => {
@@ -181,5 +186,19 @@ describe('LogScreen', () => {
     await user.click(screen.getByRole('button', { name: 'Add exercise' }))
     expect(screen.getByRole('combobox', { name: 'Search exercises' })).toHaveFocus()
     expect(await screen.findByRole('listbox')).toBeInTheDocument()
+  })
+
+  it('uses the settings default rest for new sets (§7.7)', async () => {
+    mockedApi.getSettings.mockResolvedValue({ units: 'kg', defaultRestS: 150, weeklyGoal: 3 })
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <SettingsProvider>
+          <LogScreen />
+        </SettingsProvider>
+      </MemoryRouter>,
+    )
+    await pickExercise(user, 'Back squat')
+    expect(await screen.findByLabelText('Set 1 rest seconds')).toHaveValue('150')
   })
 })

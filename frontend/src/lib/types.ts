@@ -67,3 +67,27 @@ export interface DailyMetric {
   recovery: number | null
   notes: string
 }
+
+/** Account info (backend UserOut schema). */
+export interface UserAccount {
+  id: string
+  email: string
+  display_name: string
+  is_admin: boolean
+}
+
+/** Invite link (backend InviteLink model; signup is invite-only). */
+export interface InviteLink {
+  id: string
+  token: string
+  created_at: string
+  expires_at: string
+  used_at: string | null
+}
+
+/** User settings (DESIGN.md §4.5/§6). */
+export interface Settings {
+  units: 'kg' | 'lbs'
+  defaultRestS: number
+  weeklyGoal: number
+}

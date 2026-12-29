@@ -1,4 +1,4 @@
-import type { HistoryWorkout } from './types'
+import type { DailyMetric, HistoryWorkout } from './types'
 
 const HEADER = 'date,workout,exercise,set,reps,weight_kg,rir,rest'
 
@@ -30,4 +30,63 @@ export function downloadCsv(filename: string, csv: string): void {
   a.download = filename
   a.click()
   URL.revokeObjectURL(url)
+}
+
+const EXPORT_HEADER =
+  'type,date,workout,exercise,set,reps,weight_kg,rir,rest,bodyweight_kg,sleep_h,calories,protein_g,recovery,notes'
+
+/**
+ * Combined export for the Me screen (DESIGN.md §4.5): one CSV with workout
+ * rows (type=workout) and daily check-in rows (type=daily); empty cells where
+ * a column does not apply. §7.8 may switch to the backend stream
+ * GET /api/export?scope=range|all&from=&to=.
+ */
+export function buildExportCsv(workouts: HistoryWorkout[], metrics: DailyMetric[]): string {
+  const workoutRows = workouts.flatMap((w) =>
+    w.exercises.flatMap((e) =>
+      e.sets.map((s, i) =>
+        [
+          'workout',
+          w.date,
+          w.name,
+          e.exercise.name,
+          i + 1,
+          s.reps,
+          s.weight_kg,
+          s.rir ?? '',
+          s.rest_s,
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+        ]
+          .map(csvCell)
+          .join(','),
+      ),
+    ),
+  )
+  const dailyRows = metrics.map((m) =>
+    [
+      'daily',
+      m.date,
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      m.bodyweight_kg ?? '',
+      m.sleep_h ?? '',
+      m.calories ?? '',
+      m.protein_g ?? '',
+      m.recovery ?? '',
+      m.notes,
+    ]
+      .map(csvCell)
+      .join(','),
+  )
+  return [EXPORT_HEADER, ...workoutRows, ...dailyRows].join('\n')
 }
