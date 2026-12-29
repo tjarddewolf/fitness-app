@@ -80,7 +80,8 @@ export interface UserAccount {
 export interface InviteLink {
   id: string
   token: string
-  created_at: string
+  /** Not returned by the backend; optional for display purposes. */
+  created_at?: string
   expires_at: string
   used_at: string | null
 }

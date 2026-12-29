@@ -16,7 +16,7 @@ Read RESUME.md, DESIGN.md, and AGENTS.md. Continue the frontend build from the r
 
 ## Current state
 
-**Steps §7.1–§7.7 (all UI) are complete and merged. §7.8 Phase A (backend additions) is complete and verified on branch `feat/backend-wiring` (uncommitted). Next: §7.8 Phase B — frontend wiring + auth.**
+**Steps §7.1–§7.7 (all UI) are merged. §7.8 is functionally complete on branch `feat/backend-wiring`: Phase A (backend additions) committed as `e0ecdc6` and pushed; Phase B (frontend wiring + auth + guest mode) uncommitted at the time of this writing. Next: commit/PR Phase B, then run the app end-to-end.**
 
 Completed:
 - §7.1: `frontend/` scaffolded with Vite + React 19 + TypeScript; react-router-dom, recharts, Tailwind 4, shadcn/ui (button, input, label, card, badge, dialog, popover, textarea); Vitest + jsdom + Testing Library; `@` alias.
@@ -30,7 +30,7 @@ Completed:
 - Fixed `tsconfig.app.json`: removed `baseUrl` (removed in TypeScript 7). Typecheck: `npx tsc --noEmit -p tsconfig.app.json`.
 
 Last verified results (system Node, no PATH prefix):
-- Frontend: `npm test` — **139 tests passed** (16 files).
+- Frontend: `npm test` — **165 tests passed** (19 files).
 - Frontend typecheck: `npx tsc --noEmit -p tsconfig.app.json` — **clean**.
 - Frontend lint: **0 errors, 2 warnings** (pre-existing generated shadcn `only-export-components` warnings for button/badge variant exports).
 - Backend: `DATABASE_URL=sqlite+aiosqlite:///./test.db pytest` — **18 tests passed, zero warnings** (was 4 tests + an `anyio_backend` config warning; the stray `anyio_backend` line was removed from `pytest.ini`, fixtures moved to `tests/conftest.py`).
@@ -53,19 +53,16 @@ No backend source files have been changed.
 
 ## Immediate next actions
 
-1. **§7.8 Phase B — frontend wiring + auth** (backend additions from Phase A are done, see below):
-   - `src/lib/api.ts`: replace every stub with real `fetch` calls + JWT `Authorization` header (token in localStorage): `listExercises` → `GET /api/exercises` (loop pages, page_size=200, 2876 rows), `getLastSet` → `GET /api/logs/last?exercise_id=` (404 → null), `saveWorkout` → `POST /api/workouts` (map frontend Workout → WorkoutIn; response → nothing needed), `listWorkouts` → `GET /api/workouts?from_date=&to_date=` (map WorkoutOut → HistoryWorkout: sets get frontend ids from index, exercise object included), `getDailyMetric` → `GET /api/daily/{date}` (404 → null), `saveDailyMetric` → `PUT /api/daily/{date}`, `listDailyMetrics` → `GET /api/daily`, `getSettings`/`saveSettings` → `GET/PUT /api/auth/me/settings` (field names: default_rest_s ↔ defaultRestS, weekly_goal ↔ weeklyGoal), `getAccount` → `GET /api/auth/me`, `changePassword` → `PUT /api/auth/me/password`, `listInvites`/`createInvite` → `GET/POST /api/auth/invites` (InviteOut has no created_at — check response shape), Me export → `GET /api/export?scope=&from=&to=` blob download (replace client-side `buildExportCsv` usage in AccountScreen; keep or remove the now-unused function + its tests deliberately).
-   - **Auth (required — every endpoint 401s without JWT)**: minimal `LoginScreen` + `RegisterScreen` (route `/register/:token` matches the backend's invite-link format), token storage, app route guard (no token → /login), 401 → clear token + redirect. Confirm scope with user first (asked previously, not yet answered).
-   - `frontend/vite.config.ts`: add dev proxy `'/api' → 'http://localhost:8000'` so fetch('/api/...') works same-origin in dev.
-   - Wire History date filters + Progress windows to server-side params where natural; keep client-side filtering as fallback.
-   - Run full frontend + backend suites after wiring.
-2. **Postgres dev DB migration (required before running the wired app)**: `create_all` does not alter existing tables. Simplest dev path:
-   ```bash
-   sudo -u postgres psql -d fitness -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
-   # restart uvicorn (lifespan create_all rebuilds), then re-seed:
-   .venv/bin/python scripts/seed_exercises.py
-   ```
-   (Alternative: hand-written ALTER TABLEs for users/workout_logs + CREATE TABLE daily_metrics.)
+1. **Commit + PR Phase B** (branch `feat/backend-wiring`, on top of pushed `e0ecdc6`).
+2. **Run the app end-to-end** (first real integration test — nothing has been run against the live backend yet):
+   - Migrate the dev Postgres (drop/recreate schema + re-seed, see below), start `uvicorn app.main:app --reload` and `cd frontend && npm run dev` (vite proxies /api → :8000).
+   - Create an admin invite (SQL or the invites endpoint), register via `/register/<token>`, then exercise: log a workout → History → Daily check-in → Progress charts → Me settings/export. Verify prefill (`/api/logs/last`) on the second workout.
+   - Also verify guest mode: "Continue as guest" → log a workout → reload page → data persists (localStorage).
+3. **Optional follow-ups** (not yet implemented, flag if wanted):
+   - Guest catalog is only the bundled 17 sample exercises; making `GET /api/exercises` public (no auth) would give guests the full 2,876-row catalog — product decision.
+   - Guest → account data migration on first login (currently guest localStorage data is NOT synced; the Me screen says so).
+   - Unit conversion (kg/lbs) across screens — setting is stored but not applied.
+   - `npm run build` has still never run (approval denied earlier) — worth requesting approval before deployment.
 3. Run frontend checks after each step (system Node is on PATH, no prefix needed):
 
 ```bash
@@ -91,8 +88,9 @@ DATABASE_URL=sqlite+aiosqlite:///./test.db pytest
 - [x] §7.5 Daily check-in
 - [x] §7.6 Progress: stat cards, exercise improvement, charts
 - [x] §7.7 Me: account, settings, export
-- [x] §7.8 Phase A: backend additions (workouts sessions, logs/last, daily CRUD, settings, password, CSV export) — 18 backend tests passing
-- [ ] §7.8 Phase B: frontend wiring + auth + full test run
+- [x] §7.8 Phase A: backend additions (workouts sessions, logs/last, daily CRUD, settings, password, CSV export) — 18 backend tests passing, committed `e0ecdc6`
+- [x] §7.8 Phase B: frontend wiring + auth + guest mode — 165 frontend tests passing, uncommitted
+- [ ] End-to-end run against live backend + commit/PR
 
 ## Environment and commands
 
@@ -105,11 +103,13 @@ DATABASE_URL=sqlite+aiosqlite:///./test.db pytest
 
 ## Current frontend caveats
 
-- All five screens (Log, History, Daily, Progress, Me) are fully implemented; no placeholders remain.
-- `src/lib/api.ts` is still entirely stubbed — Phase A added the real backend endpoints; Phase B wires the frontend to them.
+- All five screens (Log, History, Daily, Progress, Me) plus Login/Register are implemented; no placeholders remain.
+- `src/lib/api.ts` is now a **facade**: guest mode (no JWT) persists to localStorage (`fitboii_guest_workouts` / `fitboii_guest_daily` / `fitboii_guest_settings`, catalog = 17 bundled sample exercises); logged-in mode fetches the real backend with the JWT from `fitboii_token`. Auth state: `src/lib/auth.ts` (storage + context) + `src/lib/auth-provider.tsx`; guard in `App.tsx` (`/login`, `/register/:token` outside the guard). Vite dev proxy: `/api` → `http://localhost:8000`.
+- **Nothing has been run against the live backend yet** — all wiring is verified by unit tests with mocked fetch only. The e2e run (next action) is the real integration check.
+- Guest limitations: 17-exercise catalog, no guest→account migration, data per-browser in localStorage.
 - Drag-to-reorder is implemented with dnd-kit but only reducer-level reorder is unit-tested (no simulated drag in jsdom).
 - History date filtering is client-side; §7.8 moves it to `GET /api/logs?from=&to=`.
 - CSV export is a client-side blob download; §7.8 may switch to the backend stream `GET /api/export`.
 - Daily metrics use an in-memory stub; the `daily_metrics` table + CRUD now exist backend-side (Phase A) — wiring is Phase B.
 - Backend now has: workout session fields on `workout_logs` (session_id, workout_name, started_at, duration_s, position, session_notes), settings columns on `users` (units, default_rest_s, weekly_goal), `daily_metrics` table, and routers `workouts`/`daily`/`export` plus new auth/logs endpoints. Existing `/api/logs` per-exercise endpoints are unchanged for compatibility.
-- §7.1–§7.7 are merged to `main` (PRs #1, #4, #5; PR #2 was merged then reverted via PR #3 — see git history). §7.8 Phase A (backend additions) is on branch `feat/backend-wiring` (based on `main` @ `47e3ed0`), uncommitted at the time of this writing.
+- §7.1–§7.7 are merged to `main` (PRs #1, #4, #5; PR #2 was merged then reverted via PR #3 — see git history). §7.8 is on branch `feat/backend-wiring` (based on `main` @ `47e3ed0`): Phase A committed+pushed as `e0ecdc6`, Phase B uncommitted at the time of this writing.

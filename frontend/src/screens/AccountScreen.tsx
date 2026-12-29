@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { NumberInput } from '@/components/NumberInput'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -6,10 +7,10 @@ import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import * as api from '@/lib/api'
-import { buildExportCsv, downloadCsv } from '@/lib/csv'
+import { useAuth } from '@/lib/auth'
 import { daysAgoISO } from '@/lib/progress'
 import { useSettings } from '@/lib/settings-context'
-import type { DailyMetric, HistoryWorkout, InviteLink, Settings, UserAccount } from '@/lib/types'
+import type { InviteLink, Settings, UserAccount } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { toISODate } from '@/lib/workout-utils'
 
@@ -28,11 +29,11 @@ export function AccountScreen() {
   // Fixed at mount (lazy initializers keep render pure).
   const [now] = useState(() => new Date())
   const { saveSettings } = useSettings()
+  const { isGuest, logout } = useAuth()
+  const navigate = useNavigate()
 
   const [account, setAccount] = useState<UserAccount | null>(null)
   const [invites, setInvites] = useState<InviteLink[]>([])
-  const [workouts, setWorkouts] = useState<HistoryWorkout[]>([])
-  const [metrics, setMetrics] = useState<DailyMetric[]>([])
 
   // Change password form
   const [pwOpen, setPwOpen] = useState(false)
@@ -57,20 +58,14 @@ export function AccountScreen() {
 
   useEffect(() => {
     let live = true
-    Promise.all([
-      api.getAccount(),
-      api.listInvites(),
-      api.listWorkouts(),
-      api.listDailyMetrics(),
-      api.getSettings(),
-    ]).then(([acc, inv, ws, ms, s]) => {
-      if (!live) return
-      setAccount(acc)
-      setInvites(inv)
-      setWorkouts(ws)
-      setMetrics(ms)
-      setForm(s)
-    })
+    Promise.all([api.getAccount(), api.listInvites(), api.getSettings()]).then(
+      ([acc, inv, s]) => {
+        if (!live) return
+        setAccount(acc)
+        setInvites(inv)
+        setForm(s)
+      },
+    )
     return () => {
       live = false
     }
@@ -116,15 +111,17 @@ export function AccountScreen() {
     }
   }
 
-  const handleExport = () => {
-    const inRange = (d: string) => scope === 'all' || ((!from || d >= from) && (!to || d <= to))
-    downloadCsv(
-      'fitboii-export.csv',
-      buildExportCsv(
-        workouts.filter((w) => inRange(w.date)),
-        metrics.filter((m) => inRange(m.date)),
-      ),
+  const handleExport = async () => {
+    await api.exportCsv(
+      scope,
+      scope === 'range' ? from : undefined,
+      scope === 'range' ? to : undefined,
     )
+  }
+
+  const handleLogout = () => {
+    logout()
+    navigate('/login')
   }
 
   const pillButtonClass = (active: boolean) =>
@@ -143,73 +140,108 @@ export function AccountScreen() {
         <div className="px-4">
           <h2 className="font-medium text-slate-100">Account</h2>
         </div>
-        {account && (
-          <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-1.5 px-4 text-sm">
-            <dt className="text-slate-500">Email</dt>
-            <dd className="text-slate-100">{account.email}</dd>
-            <dt className="text-slate-500">Name</dt>
-            <dd className="text-slate-100">{account.display_name}</dd>
-            <dt className="text-slate-500">Role</dt>
-            <dd>
-              {account.is_admin ? (
-                <Badge className="bg-teal-500/15 text-teal-300">Admin</Badge>
-              ) : (
-                <Badge variant="secondary" className="bg-[#16243f] text-slate-400">
-                  Member
-                </Badge>
-              )}
-            </dd>
-          </dl>
-        )}
-        <div className="px-4">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setPwOpen((o) => !o)
-              setPwMessage(null)
-            }}
-            className="text-slate-400 hover:text-slate-200"
-          >
-            {pwOpen ? 'Cancel' : 'Change password'}
-          </Button>
-          {pwOpen && (
-            <div className="mt-2 space-y-2">
-              <Input
-                type="password"
-                aria-label="Current password"
-                placeholder="Current password"
-                value={currentPw}
-                onChange={(e) => setCurrentPw(e.target.value)}
-                className="h-9 border-slate-700 bg-[#16243f] text-slate-100"
-              />
-              <Input
-                type="password"
-                aria-label="New password"
-                placeholder="New password (min 10 characters)"
-                value={newPw}
-                onChange={(e) => setNewPw(e.target.value)}
-                className="h-9 border-slate-700 bg-[#16243f] text-slate-100"
-              />
+        {isGuest ? (
+          <div className="space-y-2 px-4">
+            <Badge variant="secondary" className="bg-[#16243f] text-slate-300">
+              Guest mode
+            </Badge>
+            <p className="text-sm text-slate-400">
+              Your data is stored in this browser only and is not synced to an account.
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => navigate('/login')}
+              className="h-8 bg-teal-500 font-semibold text-slate-950 hover:bg-teal-400"
+            >
+              Log in or create account
+            </Button>
+          </div>
+        ) : (
+          <>
+            {account && (
+              <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-1.5 px-4 text-sm">
+                <dt className="text-slate-500">Email</dt>
+                <dd className="text-slate-100">{account.email}</dd>
+                <dt className="text-slate-500">Name</dt>
+                <dd className="text-slate-100">{account.display_name}</dd>
+                <dt className="text-slate-500">Role</dt>
+                <dd>
+                  {account.is_admin ? (
+                    <Badge className="bg-teal-500/15 text-teal-300">Admin</Badge>
+                  ) : (
+                    <Badge variant="secondary" className="bg-[#16243f] text-slate-400">
+                      Member
+                    </Badge>
+                  )}
+                </dd>
+              </dl>
+            )}
+            <div className="px-4">
               <Button
                 type="button"
-                onClick={handleChangePassword}
-                className="h-9 bg-teal-500 font-semibold text-slate-950 hover:bg-teal-400"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setPwOpen((o) => !o)
+                  setPwMessage(null)
+                }}
+                className="text-slate-400 hover:text-slate-200"
               >
-                Update password
+                {pwOpen ? 'Cancel' : 'Change password'}
+              </Button>
+              {pwOpen && (
+                <div className="mt-2 space-y-2">
+                  <Input
+                    type="password"
+                    aria-label="Current password"
+                    placeholder="Current password"
+                    value={currentPw}
+                    onChange={(e) => setCurrentPw(e.target.value)}
+                    className="h-9 border-slate-700 bg-[#16243f] text-slate-100"
+                  />
+                  <Input
+                    type="password"
+                    aria-label="New password"
+                    placeholder="New password (min 10 characters)"
+                    value={newPw}
+                    onChange={(e) => setNewPw(e.target.value)}
+                    className="h-9 border-slate-700 bg-[#16243f] text-slate-100"
+                  />
+                  <Button
+                    type="button"
+                    onClick={handleChangePassword}
+                    className="h-9 bg-teal-500 font-semibold text-slate-950 hover:bg-teal-400"
+                  >
+                    Update password
+                  </Button>
+                </div>
+              )}
+              {pwMessage && (
+                <p
+                  className={cn(
+                    'mt-2 text-sm',
+                    pwMessage.ok ? 'text-emerald-400' : 'text-rose-400',
+                  )}
+                >
+                  {pwMessage.text}
+                </p>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handleLogout}
+                className="mt-1 text-slate-400 hover:text-slate-200"
+              >
+                Log out
               </Button>
             </div>
-          )}
-          {pwMessage && (
-            <p className={cn('mt-2 text-sm', pwMessage.ok ? 'text-emerald-400' : 'text-rose-400')}>
-              {pwMessage.text}
-            </p>
-          )}
-        </div>
+          </>
+        )}
       </Card>
 
-      {account?.is_admin && (
+      {!isGuest && account?.is_admin && (
         <Card className="gap-3 border-slate-800 bg-[#0f1b33] ring-slate-800">
           <div className="flex items-center justify-between px-4">
             <h2 className="font-medium text-slate-100">Invites</h2>
