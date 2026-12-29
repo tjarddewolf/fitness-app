@@ -37,11 +37,14 @@ def _clean(v) -> str | None:
 
 
 def _read_csv(handle) -> list[dict]:
-    return [
-        {k: _clean(row.get(k)) for k in CSV_FIELDS}
-        for row in csv.DictReader(handle)
-        if _clean(row.get("name"))
-    ]
+    seen, out = set(), []
+    for row in csv.DictReader(handle):
+        name = _clean(row.get("name"))
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        out.append({k: _clean(row.get(k)) for k in CSV_FIELDS})
+    return out
 
 
 def read_rows(source: str) -> list[dict]:
@@ -80,6 +83,8 @@ async def ensure_tables():
 
 async def seed(rows: list[dict], chunk_size: int = 1000):
     print(f"Read {len(rows)} exercises")
+    for r in rows:
+        r["description"] = r["description"] or ""    # <- add this line
     inserted = 0
     async with SessionLocal() as session:
         for i in range(0, len(rows), chunk_size):
@@ -92,11 +97,15 @@ async def seed(rows: list[dict], chunk_size: int = 1000):
     print(f"Inserted {inserted} new exercises.")
 
 
+async def main() -> None:
+    await ensure_tables()
+    await seed(read_rows(SOURCE))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("source", nargs="?", default=str(DEFAULT_SOURCE),
                         help=".csv.gz / .csv / .xlsx source (default: data/exercises.csv.gz)")
     args = parser.parse_args()
-    rows = read_rows(args.source)
-    asyncio.run(ensure_tables())
-    asyncio.run(seed(rows))
+    SOURCE = args.source
+    asyncio.run(main())

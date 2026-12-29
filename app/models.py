@@ -71,7 +71,7 @@ class Exercise(Base):
     __tablename__ = "exercises"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_uuid_pk)
-    name: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
     muscle_group: Mapped[str] = mapped_column(String(80), index=True, nullable=True)  # Body part
     equipment: Mapped[str] = mapped_column(String(80), index=True, nullable=True)
