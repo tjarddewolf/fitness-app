@@ -2,10 +2,10 @@
  * API layer — single wiring point for all screens.
  *
  * Two modes, chosen per call by the presence of a JWT (see auth.ts):
- * - Guest mode (no token): data persists in localStorage under fitboii_guest_*
- *   keys; the full exercise catalog is bundled in a lazy-loaded chunk so guest
- *   mode works offline without making the backend endpoint public. Export is
- *   client-side via buildExportCsv.
+ * - Guest mode (no token): data persists in IndexedDB, with a one-time import
+ *   from the legacy fitboii_guest_* localStorage keys. The full exercise catalog
+ *   is bundled in a lazy-loaded chunk so guest mode works offline without making
+ *   the backend endpoint public. Export is client-side via buildExportCsv.
  * - Logged in: real fetch calls to the FastAPI backend (same-origin; the vite
  *   dev server proxies /api to uvicorn :8000).
  *
@@ -14,6 +14,18 @@
 import { getToken, storeToken } from './auth'
 import { buildExportCsv, downloadBlob, downloadCsv } from './csv'
 import { DEFAULT_PREFERRED_EXERCISE_NAMES, MAX_PREFERRED_EXERCISES } from './exercises'
+import {
+  deleteGuestWorkout,
+  getGuestDailyMetric,
+  getGuestPreferredExerciseNames,
+  getGuestSettings,
+  listGuestDailyMetrics,
+  listGuestWorkouts,
+  putGuestDailyMetric,
+  putGuestPreferredExerciseNames,
+  putGuestSettings,
+  putGuestWorkout,
+} from './guest-storage'
 import { DEFAULT_SETTINGS } from './settings-context'
 import type {
   DailyMetric,
@@ -151,37 +163,16 @@ function authed(): boolean {
   return getToken() !== null
 }
 
-// ---------- guest storage (localStorage) ----------
+// ---------- guest storage (IndexedDB) ----------
 
-const GUEST_WORKOUTS_KEY = 'fitboii_guest_workouts'
-const GUEST_DAILY_KEY = 'fitboii_guest_daily'
-const GUEST_SETTINGS_KEY = 'fitboii_guest_settings'
-const GUEST_PREFERRED_EXERCISES_KEY = 'fitboii_guest_preferred_exercises'
-
-function readJson<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key)
-    return raw ? (JSON.parse(raw) as T) : fallback
-  } catch {
-    return fallback
-  }
-}
-
-function writeJson(key: string, value: unknown): void {
-  localStorage.setItem(key, JSON.stringify(value))
-}
-
-function guestWorkouts(): HistoryWorkout[] {
-  const daily = guestDaily()
-  return readJson<HistoryWorkout[]>(GUEST_WORKOUTS_KEY, []).map((workout) => ({
+async function guestWorkouts(): Promise<HistoryWorkout[]> {
+  const [workouts, metrics] = await Promise.all([listGuestWorkouts(), listGuestDailyMetrics()])
+  const dailyDates = new Set(metrics.map((metric) => metric.date))
+  return workouts.map((workout) => ({
     ...workout,
     // Guest check-ins are keyed by date, so that date is their local link id.
-    dailyMetricId: daily[workout.date] ? workout.date : null,
+    dailyMetricId: dailyDates.has(workout.date) ? workout.date : null,
   }))
-}
-
-function guestDaily(): Record<string, DailyMetric> {
-  return readJson<Record<string, DailyMetric>>(GUEST_DAILY_KEY, {})
 }
 
 // ---------- mappings ----------
@@ -301,7 +292,7 @@ export async function listExercises(): Promise<Exercise[]> {
 
 export async function saveWorkout(workout: Workout): Promise<void> {
   if (!authed()) {
-    writeJson(GUEST_WORKOUTS_KEY, [...guestWorkouts(), workoutToHistory(workout)])
+    await putGuestWorkout(workoutToHistory(workout))
     return
   }
   await request('/api/workouts', { method: 'POST', body: JSON.stringify(workoutToApi(workout)) })
@@ -312,7 +303,7 @@ export async function listWorkouts(opts?: {
   to?: string
 }): Promise<HistoryWorkout[]> {
   if (!authed()) {
-    return guestWorkouts()
+    return (await guestWorkouts())
       .filter((w) => inRange(w.date, opts?.from, opts?.to))
       .sort((a, b) => b.date.localeCompare(a.date))
   }
@@ -325,10 +316,7 @@ export async function listWorkouts(opts?: {
 
 export async function deleteWorkout(workoutId: string): Promise<void> {
   if (!authed()) {
-    writeJson(
-      GUEST_WORKOUTS_KEY,
-      guestWorkouts().filter((workout) => workout.id !== workoutId),
-    )
+    await deleteGuestWorkout(workoutId)
     return
   }
   await request(`/api/workouts/${encodeURIComponent(workoutId)}`, { method: 'DELETE' })
@@ -336,7 +324,7 @@ export async function deleteWorkout(workoutId: string): Promise<void> {
 
 export async function getLastSet(exerciseId: string): Promise<LastSet | null> {
   if (!authed()) {
-    const workouts = [...guestWorkouts()].sort((a, b) => b.date.localeCompare(a.date))
+    const workouts = [...(await guestWorkouts())].sort((a, b) => b.date.localeCompare(a.date))
     for (const w of workouts) {
       const entry = w.exercises.find((e) => e.exercise.id === exerciseId && e.sets.length > 0)
       if (entry) {
@@ -359,7 +347,7 @@ export async function getLastSet(exerciseId: string): Promise<LastSet | null> {
 // ---------- daily check-ins ----------
 
 export async function getDailyMetric(date: string): Promise<DailyMetric | null> {
-  if (!authed()) return guestDaily()[date] ?? null
+  if (!authed()) return getGuestDailyMetric(date)
   try {
     return await request<DailyMetric>(`/api/daily/${date}`)
   } catch (err) {
@@ -370,9 +358,7 @@ export async function getDailyMetric(date: string): Promise<DailyMetric | null> 
 
 export async function saveDailyMetric(metric: DailyMetric): Promise<void> {
   if (!authed()) {
-    const all = guestDaily()
-    all[metric.date] = metric
-    writeJson(GUEST_DAILY_KEY, all)
+    await putGuestDailyMetric(metric)
     return
   }
   const { date, ...body } = metric
@@ -381,7 +367,7 @@ export async function saveDailyMetric(metric: DailyMetric): Promise<void> {
 
 export async function listDailyMetrics(): Promise<DailyMetric[]> {
   if (!authed()) {
-    return Object.values(guestDaily()).sort((a, b) => a.date.localeCompare(b.date))
+    return (await listGuestDailyMetrics()).sort((a, b) => a.date.localeCompare(b.date))
   }
   return request<DailyMetric[]>('/api/daily')
 }
@@ -389,7 +375,7 @@ export async function listDailyMetrics(): Promise<DailyMetric[]> {
 // ---------- settings ----------
 
 export async function getSettings(): Promise<Settings> {
-  if (!authed()) return readJson<Settings>(GUEST_SETTINGS_KEY, DEFAULT_SETTINGS)
+  if (!authed()) return (await getGuestSettings()) ?? DEFAULT_SETTINGS
   const data = await request<ApiSettingsOut>('/api/auth/me/settings')
   return {
     units: data.units,
@@ -400,7 +386,7 @@ export async function getSettings(): Promise<Settings> {
 
 export async function saveSettings(settings: Settings): Promise<void> {
   if (!authed()) {
-    writeJson(GUEST_SETTINGS_KEY, settings)
+    await putGuestSettings(settings)
     return
   }
   await request('/api/auth/me/settings', {
@@ -420,24 +406,20 @@ export async function getPreferredExercises(): Promise<Exercise[]> {
 
   const catalog = await listExercises()
   const byName = new Map(catalog.map((exercise) => [exercise.name, exercise]))
-  const stored = localStorage.getItem(GUEST_PREFERRED_EXERCISES_KEY)
-  if (stored === null) {
+  const storedNames = await getGuestPreferredExerciseNames()
+  if (storedNames === undefined) {
     const defaults = DEFAULT_PREFERRED_EXERCISE_NAMES.map((name) => byName.get(name)).filter(
       (exercise): exercise is Exercise => exercise !== undefined,
     )
     if (defaults.length !== DEFAULT_PREFERRED_EXERCISE_NAMES.length) {
-      // Leave the key absent so a later complete catalog can retry. Unlike an
-      // intentional empty list, this is an actionable not-ready response.
+      // Leave the record absent so a later complete catalog can retry. Unlike
+      // an intentional empty list, this is an actionable not-ready response.
       throw new ApiError(503, 'Default exercise catalog is incomplete; retry after it is seeded')
     }
-    writeJson(
-      GUEST_PREFERRED_EXERCISES_KEY,
-      defaults.map((exercise) => exercise.name),
-    )
+    await putGuestPreferredExerciseNames(defaults.map((exercise) => exercise.name))
     return defaults
   }
-  const names = readJson<string[]>(GUEST_PREFERRED_EXERCISES_KEY, [])
-  return names
+  return storedNames
     .map((name) => byName.get(name))
     .filter((exercise): exercise is Exercise => exercise !== undefined)
 }
@@ -447,10 +429,7 @@ export async function savePreferredExercises(exercises: Exercise[]): Promise<Exe
     throw new ApiError(422, `You can choose up to ${MAX_PREFERRED_EXERCISES} preferred exercises.`)
   }
   if (!authed()) {
-    writeJson(
-      GUEST_PREFERRED_EXERCISES_KEY,
-      exercises.map((exercise) => exercise.name),
-    )
+    await putGuestPreferredExerciseNames(exercises.map((exercise) => exercise.name))
     return exercises
   }
   return request<Exercise[]>('/api/auth/me/preferred-exercises', {
@@ -496,10 +475,10 @@ export async function exportCsv(
   to?: string,
 ): Promise<void> {
   if (!authed()) {
-    const workouts = guestWorkouts().filter((w) =>
+    const workouts = (await guestWorkouts()).filter((w) =>
       scope === 'all' ? true : inRange(w.date, from, to),
     )
-    const metrics = Object.values(guestDaily()).filter((m) =>
+    const metrics = (await listGuestDailyMetrics()).filter((m) =>
       scope === 'all' ? true : inRange(m.date, from, to),
     )
     downloadCsv('fitboii-export.csv', buildExportCsv(workouts, metrics))

@@ -6,6 +6,7 @@ vi.mock('./guest-catalog', () => ({ GUEST_CATALOG: catalog }))
 
 import * as api from './api'
 import { storeToken } from './auth'
+import { getGuestPreferredExerciseNames, resetGuestStorageForTests } from './guest-storage'
 
 const DEFAULT_NAMES = [
   'Romanian deadlift',
@@ -27,8 +28,9 @@ function exercise(name: string): Exercise {
   }
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   localStorage.clear()
+  await resetGuestStorageForTests()
   storeToken(null)
   catalog.length = 0
 })
@@ -37,36 +39,30 @@ describe('guest preferred-exercise initialization', () => {
   it('leaves incomplete defaults unpersisted and retries with a complete catalog', async () => {
     catalog.push(exercise('Bench press'))
     await expect(api.getPreferredExercises()).rejects.toMatchObject({ status: 503 })
-    expect(localStorage.getItem('fitboii_guest_preferred_exercises')).toBeNull()
+    expect(await getGuestPreferredExerciseNames()).toBeUndefined()
 
     catalog.length = 0
     for (const name of DEFAULT_NAMES) catalog.push(exercise(name))
     const initialized = await api.getPreferredExercises()
     expect(initialized.map((item) => item.name)).toEqual(DEFAULT_NAMES)
-    expect(JSON.parse(localStorage.getItem('fitboii_guest_preferred_exercises') ?? 'null')).toEqual(
-      DEFAULT_NAMES,
-    )
+    expect(await getGuestPreferredExerciseNames()).toEqual(DEFAULT_NAMES)
   })
 
   it('never replaces an intentional empty list during later catalog loads', async () => {
-    localStorage.setItem('fitboii_guest_preferred_exercises', '[]')
+    await api.savePreferredExercises([])
     catalog.push(exercise('Bench press'))
     expect(await api.getPreferredExercises()).toEqual([])
-    expect(localStorage.getItem('fitboii_guest_preferred_exercises')).toBe('[]')
+    expect(await getGuestPreferredExerciseNames()).toEqual([])
   })
 
   it('accepts 15 and rejects 16 without overwriting the saved list', async () => {
     const fifteen = Array.from({ length: 15 }, (_, index) => exercise(`Exercise ${index}`))
     await api.savePreferredExercises(fifteen)
-    expect(
-      JSON.parse(localStorage.getItem('fitboii_guest_preferred_exercises') ?? '[]'),
-    ).toHaveLength(15)
+    expect(await getGuestPreferredExerciseNames()).toHaveLength(15)
 
     await expect(
       api.savePreferredExercises([...fifteen, exercise('Exercise 15')]),
     ).rejects.toMatchObject({ status: 422 })
-    expect(
-      JSON.parse(localStorage.getItem('fitboii_guest_preferred_exercises') ?? '[]'),
-    ).toHaveLength(15)
+    expect(await getGuestPreferredExerciseNames()).toHaveLength(15)
   })
 })

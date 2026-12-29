@@ -1,11 +1,17 @@
 /**
- * API facade tests: guest mode (localStorage, no fetch) and remote mode
- * (fetch mapping). Screens mock this module, so these tests pin the wire
- * formats and the guest/remote branch behavior.
+ * API facade tests: guest mode (IndexedDB, no fetch) and remote mode (fetch
+ * mapping). Screens mock this module, so these tests pin the wire formats and
+ * the guest/remote branch behavior.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from './api'
 import { storeToken } from './auth'
+import {
+  getGuestPreferredExerciseNames,
+  getGuestSettings,
+  listGuestWorkouts,
+  resetGuestStorageForTests,
+} from './guest-storage'
 import type { Exercise, Workout } from './types'
 
 const fetchMock = vi.fn()
@@ -46,8 +52,9 @@ function makeWorkout(overrides: Partial<Workout> = {}): Workout {
   }
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   localStorage.clear()
+  await resetGuestStorageForTests()
   fetchMock.mockReset()
 })
 
@@ -71,7 +78,7 @@ describe('guest mode (no token)', () => {
     ).toBe('sample-17')
   })
 
-  it('round-trips workouts through localStorage', async () => {
+  it('round-trips workouts through IndexedDB', async () => {
     await api.saveWorkout(makeWorkout())
     const list = await api.listWorkouts()
     expect(list).toHaveLength(1)
@@ -80,8 +87,9 @@ describe('guest mode (no token)', () => {
     expect(list[0].exercises[0].exercise.name).toBe('Bench press')
     expect(list[0].exercises[0].sets[0]).toMatchObject({ reps: 5, weight_kg: 100, rest_s: 120 })
     expect(fetchMock).not.toHaveBeenCalled()
-    // Persisted under the guest key.
-    expect(localStorage.getItem('fitboii_guest_workouts')).toContain('Leg day')
+    // New guest writes do not recreate the legacy localStorage key.
+    expect(await listGuestWorkouts()).toHaveLength(1)
+    expect(localStorage.getItem('fitboii_guest_workouts')).toBeNull()
   })
 
   it('filters guest workouts by from/to', async () => {
@@ -113,7 +121,7 @@ describe('guest mode (no token)', () => {
     expect(await api.getLastSet('unknown')).toBeNull()
   })
 
-  it('round-trips daily metrics and settings through localStorage', async () => {
+  it('round-trips daily metrics and settings through IndexedDB', async () => {
     expect(await api.getDailyMetric('2026-02-14')).toBeNull()
     await api.saveDailyMetric({
       date: '2026-02-14',
@@ -130,6 +138,8 @@ describe('guest mode (no token)', () => {
     expect(await api.getSettings()).toEqual({ units: 'kg', defaultRestS: 90, weeklyGoal: 3 })
     await api.saveSettings({ units: 'lbs', defaultRestS: 120, weeklyGoal: 5 })
     expect(await api.getSettings()).toEqual({ units: 'lbs', defaultRestS: 120, weeklyGoal: 5 })
+    expect(await getGuestSettings()).toEqual({ units: 'lbs', defaultRestS: 120, weeklyGoal: 5 })
+    expect(localStorage.getItem('fitboii_guest_settings')).toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -144,7 +154,8 @@ describe('guest mode (no token)', () => {
     ])
 
     await api.savePreferredExercises([])
-    expect(localStorage.getItem('fitboii_guest_preferred_exercises')).toBe('[]')
+    expect(await getGuestPreferredExerciseNames()).toEqual([])
+    expect(localStorage.getItem('fitboii_guest_preferred_exercises')).toBeNull()
     expect(await api.getPreferredExercises()).toEqual([])
 
     await api.savePreferredExercises([EXERCISE])
