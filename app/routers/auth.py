@@ -31,7 +31,12 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
     ).scalar_one_or_none()
 
     now = datetime.datetime.now(datetime.timezone.utc)
-    if invite is None or invite.used_at is not None or invite.expires_at < now:
+    if invite is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Invalid or expired invite")
+    expires_at = invite.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=datetime.timezone.utc)
+    if invite.used_at is not None or expires_at < now:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Invalid or expired invite")
 
     user = User(
