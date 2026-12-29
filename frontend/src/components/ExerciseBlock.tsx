@@ -1,50 +1,12 @@
-import { useState } from 'react'
 import { Check, Info, Plus, X } from 'lucide-react'
+import { NumberInput } from '@/components/NumberInput'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
 import type { LastSet, WorkoutExercise, WorkoutSet } from '@/lib/types'
 import { exerciseVolume, formatKg } from '@/lib/workout-utils'
-
-/** Numeric input that keeps local text state so intermediate typing (e.g. "82.") survives. */
-function NumberInput({
-  value,
-  emptyValue,
-  onCommit,
-  label,
-  inputMode = 'numeric',
-}: {
-  value: number | null
-  emptyValue: number | null
-  onCommit: (n: number | null) => void
-  label: string
-  inputMode?: 'numeric' | 'decimal'
-}) {
-  const [text, setText] = useState(value ? String(value) : '')
-  return (
-    <Input
-      aria-label={label}
-      inputMode={inputMode}
-      value={text}
-      placeholder="–"
-      autoComplete="off"
-      onChange={(e) => {
-        const t = e.target.value
-        setText(t)
-        if (t.trim() === '') {
-          onCommit(emptyValue)
-          return
-        }
-        const n = Number(t)
-        if (Number.isFinite(n)) onCommit(n)
-      }}
-      className="h-9 bg-[#16243f] px-1 text-center"
-    />
-  )
-}
 
 function formatSetLine(s: WorkoutSet): string {
   const base = s.weight_kg > 0 ? `${s.reps} × ${formatKg(s.weight_kg)} kg` : `${s.reps} reps`

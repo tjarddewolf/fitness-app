@@ -1,4 +1,12 @@
-import type { Exercise, HistoryExercise, HistoryWorkout, LastSet, Workout, WorkoutSet } from './types'
+import type {
+  DailyMetric,
+  Exercise,
+  HistoryExercise,
+  HistoryWorkout,
+  LastSet,
+  Workout,
+  WorkoutSet,
+} from './types'
 import { toISODate } from './workout-utils'
 
 /**
@@ -120,4 +128,19 @@ export async function listWorkouts(_opts?: {
 }): Promise<HistoryWorkout[]> {
   // §7.8: GET /api/logs?from=&to= — date filtering moves server-side.
   return SAMPLE_WORKOUTS
+}
+
+// --- Daily metrics stub (§8: daily_metrics table + CRUD, one entry per day) ---
+
+/** In-memory dev store so check-ins persist across screen visits while stubbed. */
+const dailyStore = new Map<string, DailyMetric>()
+
+export async function getDailyMetric(date: string): Promise<DailyMetric | null> {
+  // §8: GET /api/daily?date= (or /api/daily_metrics/{date}).
+  return dailyStore.get(date) ?? null
+}
+
+export async function saveDailyMetric(metric: DailyMetric): Promise<void> {
+  // §8: upsert into daily_metrics on the unique date.
+  dailyStore.set(metric.date, { ...metric })
 }

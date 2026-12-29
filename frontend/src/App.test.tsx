@@ -42,7 +42,7 @@ describe('App shell', () => {
   })
 
   it.each([
-    ['/daily', 'Daily'],
+    ['/daily', 'Daily check-in'],
     ['/progress', 'Progress'],
     ['/account', 'Me'],
   ])('renders %s', (route, heading) => {
