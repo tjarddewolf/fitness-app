@@ -16,7 +16,7 @@ Read RESUME.md, DESIGN.md, and AGENTS.md. Continue the frontend build from the r
 
 ## Current state
 
-**Steps §7.1–§7.7 (all UI) are merged. §7.8 is functionally complete on branch `feat/backend-wiring`: Phase A (backend additions) committed as `e0ecdc6` and pushed; Phase B (frontend wiring + auth + guest mode) uncommitted at the time of this writing. Next: commit/PR Phase B, then run the app end-to-end.**
+**§7.1–§7.8 are complete, merged (PR #6 @ `9811c81`), end-to-end verified against the live dev stack, and the production build passes. Next: manual browser click-through + optional follow-ups (see Immediate next actions).**
 
 Completed:
 - §7.1: `frontend/` scaffolded with Vite + React 19 + TypeScript; react-router-dom, recharts, Tailwind 4, shadcn/ui (button, input, label, card, badge, dialog, popover, textarea); Vitest + jsdom + Testing Library; `@` alias.
@@ -51,19 +51,26 @@ No backend source files have been changed.
 - **Export scope (§4.5):** both scopes include workouts AND daily check-ins; "Custom range" filters both by from/to (default last 3 months), "Everything" includes all. The design's parenthetical "(all workouts + daily check-ins)" only clarifies Everything; range including both was the chosen interpretation.
 - **Units setting (§4.5):** stored and editable but unit conversion is NOT applied across screens yet (noted in the Settings UI); default rest and weekly goal ARE applied (Log screen, Progress Sessions card).
 
+## End-to-end verification (done, against the live dev stack)
+
+- Dev Postgres migrated with ALTER TABLEs (non-destructive); the user's own uvicorn (`--reload`, :8000) and vite (:5173) were already running with current code — all checks went through them.
+- **22/22 API checks passed** (`/tmp/e2e.py`, httpx against :8000): register via invite, /me, catalog total 2876 + field shape, POST /api/workouts grouped response (positions, rest_s), GET /api/workouts, /api/logs/last prefill, daily PUT/GET/list, settings defaults + PUT + persistence, export CSV (header schema, workout + daily rows, range filter), no-token → 401.
+- **Admin flows passed**: create/list invites, change password (204) + login with new password, wrong current password → 400.
+- **Vite + proxy passed**: :5173 serves the app (`<title>Fitboii</title>`, react-refresh active); `/api/*` through :5173 reaches the backend with the Authorization header intact (workouts total 1).
+- Note: `/health` is NOT under `/api`, so it is not proxied (expected; the frontend never calls it).
+- **Production build verified** (previously the one remaining gap): `npm run build` (`tsc -b && vite build`) passes — 2,999 modules, dist JS 899.71 kB (273.56 kB gzip) + CSS 46.69 kB (9.60 kB gzip); `vite preview` serves the bundle (index.html + hashed assets, HTTP 200). One non-blocking warning: JS chunk > 500 kB (mostly recharts) — code-splitting is a future option, not needed at personal scale.
+
 ## Immediate next actions
 
-1. **Commit + PR Phase B** (branch `feat/backend-wiring`, on top of pushed `e0ecdc6`).
-2. **Run the app end-to-end** (first real integration test — nothing has been run against the live backend yet):
-   - Migrate the dev Postgres (drop/recreate schema + re-seed, see below), start `uvicorn app.main:app --reload` and `cd frontend && npm run dev` (vite proxies /api → :8000).
-   - Create an admin invite (SQL or the invites endpoint), register via `/register/<token>`, then exercise: log a workout → History → Daily check-in → Progress charts → Me settings/export. Verify prefill (`/api/logs/last`) on the second workout.
-   - Also verify guest mode: "Continue as guest" → log a workout → reload page → data persists (localStorage).
-3. **Optional follow-ups** (not yet implemented, flag if wanted):
+1. **Manual browser click-through** (servers are already running — the user's own uvicorn `--reload` on :8000 and vite on :5173, both with current code): open http://localhost:5173, log in as **e2e@example.com / e2epassword456** (e2e user created during verification; admin; has 1 workout "E2E Push", 1 daily check-in, settings lbs/120/4). Click through Log → History → Daily → Progress → Me; also try "Continue as guest" in a private window (guest data persists in localStorage across reloads). Delete the e2e user afterwards if unwanted: `DELETE FROM users WHERE email='e2e@example.com';` (cascades logs/daily).
+2. **Optional follow-ups** (not implemented, flag if wanted):
    - Guest catalog is only the bundled 17 sample exercises; making `GET /api/exercises` public (no auth) would give guests the full 2,876-row catalog — product decision.
    - Guest → account data migration on first login (currently guest localStorage data is NOT synced; the Me screen says so).
    - Unit conversion (kg/lbs) across screens — setting is stored but not applied.
-   - `npm run build` has still never run (approval denied earlier) — worth requesting approval before deployment.
-3. Run frontend checks after each step (system Node is on PATH, no prefix needed):
+   - Optional: JS chunk is 899.71 kB (273.56 kB gzip, mostly recharts) — code-split if it ever matters.
+3. **Dev DB was migrated non-destructively** (ALTER TABLE ADD COLUMN for users/workout_logs + index; daily_metrics already existed) — the drop/recreate path was NOT needed. Existing seed data (2,876 exercises, 1 invite) preserved.
+
+Reference commands — frontend checks (system Node is on PATH, no prefix needed):
 
 ```bash
 cd /home/tjard/code/fitness-app/frontend
@@ -104,12 +111,11 @@ DATABASE_URL=sqlite+aiosqlite:///./test.db pytest
 ## Current frontend caveats
 
 - All five screens (Log, History, Daily, Progress, Me) plus Login/Register are implemented; no placeholders remain.
-- `src/lib/api.ts` is now a **facade**: guest mode (no JWT) persists to localStorage (`fitboii_guest_workouts` / `fitboii_guest_daily` / `fitboii_guest_settings`, catalog = 17 bundled sample exercises); logged-in mode fetches the real backend with the JWT from `fitboii_token`. Auth state: `src/lib/auth.ts` (storage + context) + `src/lib/auth-provider.tsx`; guard in `App.tsx` (`/login`, `/register/:token` outside the guard). Vite dev proxy: `/api` → `http://localhost:8000`.
-- **Nothing has been run against the live backend yet** — all wiring is verified by unit tests with mocked fetch only. The e2e run (next action) is the real integration check.
+- `src/lib/api.ts` is a **facade**: guest mode (no JWT) persists to localStorage (`fitboii_guest_workouts` / `fitboii_guest_daily` / `fitboii_guest_settings`, catalog = 17 bundled sample exercises); logged-in mode fetches the real backend with the JWT from `fitboii_token` — **verified end-to-end against the live backend** (see above). Auth state: `src/lib/auth.ts` + `src/lib/auth-provider.tsx`; guard in `App.tsx`. Vite dev proxy: `/api` → `http://localhost:8000` (verified through :5173).
 - Guest limitations: 17-exercise catalog, no guest→account migration, data per-browser in localStorage.
+- Build verified: `npm run build` + `vite preview` both pass (see End-to-end verification). `dist/` is gitignored.
 - Drag-to-reorder is implemented with dnd-kit but only reducer-level reorder is unit-tested (no simulated drag in jsdom).
-- History date filtering is client-side; §7.8 moves it to `GET /api/logs?from=&to=`.
-- CSV export is a client-side blob download; §7.8 may switch to the backend stream `GET /api/export`.
-- Daily metrics use an in-memory stub; the `daily_metrics` table + CRUD now exist backend-side (Phase A) — wiring is Phase B.
+- History/Progress date filtering is still client-side (server params exist and are wired in `listWorkouts`; screens filter locally — fine at personal scale).
+- Me export uses the backend stream when logged in and client-side CSV in guest mode (both verified).
 - Backend now has: workout session fields on `workout_logs` (session_id, workout_name, started_at, duration_s, position, session_notes), settings columns on `users` (units, default_rest_s, weekly_goal), `daily_metrics` table, and routers `workouts`/`daily`/`export` plus new auth/logs endpoints. Existing `/api/logs` per-exercise endpoints are unchanged for compatibility.
-- §7.1–§7.7 are merged to `main` (PRs #1, #4, #5; PR #2 was merged then reverted via PR #3 — see git history). §7.8 is on branch `feat/backend-wiring` (based on `main` @ `47e3ed0`): Phase A committed+pushed as `e0ecdc6`, Phase B uncommitted at the time of this writing.
+- §7.1–§7.8 are merged to `main` (PRs #1, #4, #5, #6 @ `9811c81`; PR #2 was merged then reverted via PR #3 — see git history). Working tree clean on `main` at the time of this writing.
