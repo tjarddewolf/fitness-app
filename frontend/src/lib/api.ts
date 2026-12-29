@@ -1,0 +1,123 @@
+import type { Exercise, HistoryExercise, HistoryWorkout, LastSet, Workout, WorkoutSet } from './types'
+import { toISODate } from './workout-utils'
+
+/**
+ * API layer — §7.8 wiring point.
+ *
+ * Until §7.8 these are dev stubs so the UI is usable standalone:
+ * - listExercises returns a small sample catalog (real rows from data/exercises.csv.gz)
+ * - getLastSet returns null (no previous sessions locally)
+ * - saveWorkout resolves without persisting
+ * - listWorkouts returns sample past sessions with dates relative to today
+ *
+ * §7.8 replaces them with fetch calls to the FastAPI backend:
+ * - GET /api/exercises?page_size=200 (&q=&muscle_group=)
+ * - GET /api/logs/last?exercise_id=
+ * - POST /api/logs (plus the §8 workout-session fields)
+ * - GET /api/logs?from=&to= (history; filtering moves server-side)
+ */
+
+const SAMPLE_CATALOG: Exercise[] = [
+  { id: 'sample-01', name: 'Back squat', muscle_group: 'Quadriceps', equipment: 'Barbell', type: 'Strength', level: 'Intermediate', description: 'The barbell back squat is a popular compound movement that emphasizes building the lower-body muscle groups and overall strength.' },
+  { id: 'sample-02', name: 'Incline dumbbell press', muscle_group: 'Chest', equipment: 'Dumbbell', type: 'Strength', level: 'Intermediate', description: 'The incline dumbbell bench press is a popular upper-body exercise targeting the upper pectoral muscles.' },
+  { id: 'sample-03', name: 'Pull-ups (band-assisted)', muscle_group: 'Lats', equipment: 'Bands', type: 'Strength', level: 'Intermediate', description: '' },
+  { id: 'sample-04', name: 'Dead bug (reps/side)', muscle_group: 'Abdominals', equipment: 'Bodyweight', type: 'Strength', level: 'Intermediate', description: '' },
+  { id: 'sample-05', name: 'Romanian deadlift', muscle_group: 'Hamstrings', equipment: 'Barbell', type: 'Strength', level: 'Intermediate', description: '' },
+  { id: 'sample-06', name: 'Chest-supported row', muscle_group: 'Middle Back', equipment: 'Dumbbell', type: 'Strength', level: 'Intermediate', description: '' },
+  { id: 'sample-07', name: 'Hip thrust', muscle_group: 'Glutes', equipment: 'Barbell', type: 'Powerlifting', level: 'Intermediate', description: '' },
+  { id: 'sample-08', name: 'Farmer carry (m)', muscle_group: 'Forearms', equipment: 'Other', type: 'Strongman', level: 'Intermediate', description: '' },
+  { id: 'sample-09', name: 'Arnold press', muscle_group: 'Shoulders', equipment: 'Dumbbell', type: 'Strength', level: 'Intermediate', description: '' },
+  { id: 'sample-10', name: 'Dips', muscle_group: 'Triceps', equipment: 'Bodyweight', type: 'Strength', level: 'Intermediate', description: '' },
+  { id: 'sample-11', name: 'Dumbbell curl', muscle_group: 'Biceps', equipment: 'Dumbbell', type: 'Strength', level: 'Intermediate', description: '' },
+  { id: 'sample-12', name: 'Calf raise', muscle_group: 'Calves', equipment: 'Bodyweight', type: 'Strength', level: 'Intermediate', description: '' },
+  { id: 'sample-13', name: '30 Day Back Barbell Rack Pull', muscle_group: 'Lower Back', equipment: 'Barbell', type: 'Strength', level: 'Intermediate', description: '' },
+  { id: 'sample-14', name: 'Adductor SMR', muscle_group: 'Adductors', equipment: 'Foam roller', type: 'Stretching', level: 'Beginner', description: '' },
+  { id: 'sample-15', name: 'Band seated row', muscle_group: 'Traps', equipment: 'Bands', type: 'Strength', level: 'Intermediate', description: '' },
+  { id: 'sample-16', name: 'Cross-over jack', muscle_group: 'Abductors', equipment: 'Bodyweight', type: 'Strength', level: 'Intermediate', description: '' },
+  { id: 'sample-17', name: 'Isometric Neck Exercise - Front And Back', muscle_group: 'Neck', equipment: 'Bodyweight', type: 'Strength', level: 'Beginner', description: '' },
+]
+
+export async function listExercises(): Promise<Exercise[]> {
+  return SAMPLE_CATALOG
+}
+
+export async function getLastSet(_exerciseId: string): Promise<LastSet | null> {
+  return null
+}
+
+export async function saveWorkout(_workout: Workout): Promise<void> {
+  // §7.8: POST the workout to the backend. Currently a no-op dev stub.
+}
+
+// --- History stub data -------------------------------------------------------
+
+function daysAgo(n: number): string {
+  const d = new Date()
+  d.setDate(d.getDate() - n)
+  return toISODate(d)
+}
+
+let sampleSeq = 0
+
+function sampleSet(reps: number, kg: number, rir: number | null, rest = 90): WorkoutSet {
+  sampleSeq += 1
+  return { id: `sample-set-${sampleSeq}`, reps, weight_kg: kg, rir, rest_s: rest }
+}
+
+function sampleExercise(catalogId: string, sets: WorkoutSet[]): HistoryExercise {
+  const exercise = SAMPLE_CATALOG.find((e) => e.id === catalogId)
+  if (!exercise) throw new Error(`Unknown sample catalog id ${catalogId}`)
+  sampleSeq += 1
+  return { id: `sample-we-${sampleSeq}`, exercise, sets }
+}
+
+const SAMPLE_WORKOUTS: HistoryWorkout[] = [
+  {
+    id: 'sample-w1',
+    name: 'Push day',
+    date: daysAgo(2),
+    exercises: [
+      sampleExercise('sample-02', [sampleSet(8, 30, 2), sampleSet(8, 30, 1), sampleSet(6, 32.5, 0)]),
+      sampleExercise('sample-09', [sampleSet(10, 16, 2), sampleSet(10, 16, 2), sampleSet(8, 18, 1)]),
+      sampleExercise('sample-10', [sampleSet(12, 0, null), sampleSet(10, 0, null)]),
+    ],
+  },
+  {
+    id: 'sample-w2',
+    name: 'Leg day',
+    date: daysAgo(5),
+    exercises: [
+      sampleExercise('sample-01', [sampleSet(5, 100, 2, 120), sampleSet(5, 100, 2, 120), sampleSet(8, 80, 1, 120)]),
+      sampleExercise('sample-05', [sampleSet(8, 60, 2), sampleSet(8, 60, 2), sampleSet(8, 60, 1)]),
+      sampleExercise('sample-12', [sampleSet(15, 20, null), sampleSet(15, 20, null), sampleSet(12, 24, null)]),
+    ],
+  },
+  {
+    id: 'sample-w3',
+    name: 'Pull day',
+    date: daysAgo(12),
+    exercises: [
+      sampleExercise('sample-03', [sampleSet(8, 0, null), sampleSet(6, 0, null), sampleSet(6, 0, null)]),
+      sampleExercise('sample-06', [sampleSet(10, 24, 2), sampleSet(10, 24, 2), sampleSet(8, 26, 1)]),
+      sampleExercise('sample-11', [sampleSet(12, 10, 1), sampleSet(10, 12, 1)]),
+    ],
+  },
+  {
+    id: 'sample-w4',
+    name: 'Full body',
+    date: daysAgo(40),
+    exercises: [
+      sampleExercise('sample-01', [sampleSet(5, 90, 2, 120), sampleSet(5, 90, 2, 120), sampleSet(5, 90, 1, 120)]),
+      sampleExercise('sample-02', [sampleSet(8, 28, 2), sampleSet(8, 28, 2), sampleSet(6, 30, 1)]),
+      sampleExercise('sample-04', [sampleSet(10, 0, null), sampleSet(10, 0, null)]),
+    ],
+  },
+]
+
+export async function listWorkouts(_opts?: {
+  from?: string
+  to?: string
+}): Promise<HistoryWorkout[]> {
+  // §7.8: GET /api/logs?from=&to= — date filtering moves server-side.
+  return SAMPLE_WORKOUTS
+}

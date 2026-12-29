@@ -1,0 +1,56 @@
+/** Data contracts (DESIGN.md §6), aligned with the backend Pydantic schemas. */
+
+export interface Exercise {
+  id: string
+  name: string
+  description: string
+  muscle_group: string | null
+  equipment: string | null
+  type: string | null
+  level: string | null
+}
+
+export interface WorkoutSet {
+  id: string
+  reps: number
+  weight_kg: number
+  rir: number | null
+  rest_s: number
+}
+
+export interface WorkoutExercise {
+  id: string
+  exercise: Exercise
+  sets: WorkoutSet[]
+  done: boolean
+  collapsed: boolean
+}
+
+export interface Workout {
+  name: string
+  startedAt: Date
+  exercises: WorkoutExercise[]
+  notes: string
+}
+
+/** Last-session prefill hint for an exercise (GET /api/logs/last?exercise_id= in §7.8). */
+export interface LastSet {
+  reps: number
+  weight_kg: number
+}
+
+/** One logged exercise inside a past workout (History). */
+export interface HistoryExercise {
+  id: string
+  exercise: Exercise
+  sets: WorkoutSet[]
+}
+
+/** A past workout session as shown in History (DESIGN.md §4.2). */
+export interface HistoryWorkout {
+  id: string
+  name: string
+  /** Local ISO date, yyyy-mm-dd. */
+  date: string
+  exercises: HistoryExercise[]
+}

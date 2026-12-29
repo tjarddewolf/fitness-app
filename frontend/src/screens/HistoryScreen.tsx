@@ -1,0 +1,181 @@
+import { useEffect, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { ExerciseBlock } from '@/components/ExerciseBlock'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import * as api from '@/lib/api'
+import { downloadCsv, workoutsToCsv } from '@/lib/csv'
+import type { HistoryWorkout } from '@/lib/types'
+import { cn } from '@/lib/utils'
+import {
+  formatKg,
+  historyWorkoutStats,
+  toISODate,
+  toReadOnlyWorkoutExercise,
+} from '@/lib/workout-utils'
+
+type Preset = '1w' | '1m' | '3m' | 'all'
+
+const PRESET_DAYS: Record<Exclude<Preset, 'all'>, number> = { '1w': 7, '1m': 30, '3m': 90 }
+
+export function HistoryScreen() {
+  const [workouts, setWorkouts] = useState<HistoryWorkout[]>([])
+  const [from, setFrom] = useState('')
+  const [to, setTo] = useState('')
+  const [preset, setPreset] = useState<Preset | null>(null)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+
+  useEffect(() => {
+    let live = true
+    api.listWorkouts().then((ws) => {
+      if (!live) return
+      const sorted = [...ws].sort((a, b) => b.date.localeCompare(a.date))
+      setWorkouts(sorted)
+      // Most recent workout expanded by default (DESIGN.md §4.2).
+      setExpandedId(sorted[0]?.id ?? null)
+    })
+    return () => {
+      live = false
+    }
+  }, [])
+
+  // §7.8: from/to move to the API query; client-side filtering until then.
+  const filtered = workouts.filter((w) => (!from || w.date >= from) && (!to || w.date <= to))
+
+  const applyPreset = (p: Preset) => {
+    setPreset(p)
+    if (p === 'all') {
+      setFrom('')
+      setTo('')
+      return
+    }
+    const fromDate = new Date()
+    fromDate.setDate(fromDate.getDate() - PRESET_DAYS[p])
+    setFrom(toISODate(fromDate))
+    setTo(toISODate(new Date()))
+  }
+
+  const exportCsv = () => {
+    downloadCsv('fitboii-history.csv', workoutsToCsv(filtered))
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="flex flex-col gap-1 text-xs text-slate-500">
+          From
+          <Input
+            type="date"
+            aria-label="From date"
+            value={from}
+            onChange={(e) => {
+              setFrom(e.target.value)
+              setPreset(null)
+            }}
+            className="h-9 border-slate-700 bg-[#16243f] text-slate-100"
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-slate-500">
+          To
+          <Input
+            type="date"
+            aria-label="To date"
+            value={to}
+            onChange={(e) => {
+              setTo(e.target.value)
+              setPreset(null)
+            }}
+            className="h-9 border-slate-700 bg-[#16243f] text-slate-100"
+          />
+        </label>
+        <div className="flex gap-1">
+          {(['1w', '1m', '3m', 'all'] as Preset[]).map((p) => (
+            <Button
+              key={p}
+              type="button"
+              size="sm"
+              variant={preset === p ? 'default' : 'outline'}
+              onClick={() => applyPreset(p)}
+              className={cn(
+                'h-9',
+                preset !== p &&
+                  'border-slate-700 bg-[#16243f] text-slate-300 hover:bg-slate-800 hover:text-slate-100',
+              )}
+            >
+              {p === 'all' ? 'All' : p}
+            </Button>
+          ))}
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          onClick={exportCsv}
+          className="ml-auto h-9 bg-teal-500 font-semibold text-slate-950 hover:bg-teal-400"
+        >
+          ⬇ Export
+        </Button>
+      </div>
+
+      {filtered.length === 0 && (
+        <p className="rounded-xl border border-dashed border-slate-800 px-4 py-8 text-center text-sm text-slate-500">
+          No workouts in this range.
+        </p>
+      )}
+
+      <ul className="space-y-3">
+        {filtered.map((w) => {
+          const stats = historyWorkoutStats(w)
+          const expanded = expandedId === w.id
+          const names = w.exercises.map((e) => e.exercise.name)
+          const summary =
+            names.length <= 3
+              ? names.join(', ')
+              : `${names.slice(0, 3).join(', ')} +${names.length - 3} more`
+          return (
+            <li key={w.id}>
+              <div className="overflow-hidden rounded-xl border border-slate-800 bg-[#0f1b33]">
+                <button
+                  type="button"
+                  data-testid={`workout-row-${w.id}`}
+                  aria-expanded={expanded}
+                  onClick={() => setExpandedId(expanded ? null : w.id)}
+                  className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-[#16243f]/50"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate font-medium text-slate-100">{w.name}</span>
+                      <Badge variant="secondary" className="bg-[#16243f] text-slate-400">
+                        {stats.sets} sets
+                      </Badge>
+                    </div>
+                    <div className="mt-0.5 truncate text-xs text-slate-500">
+                      {w.date} · {formatKg(stats.volume)} kg · {summary}
+                    </div>
+                  </div>
+                  <ChevronDown
+                    className={cn(
+                      'size-4 shrink-0 text-slate-500 transition-transform',
+                      expanded && 'rotate-180',
+                    )}
+                  />
+                </button>
+                {expanded && (
+                  <div className="space-y-3 border-t border-slate-800 p-3">
+                    {w.exercises.map((h) => (
+                      <ExerciseBlock
+                        key={h.id}
+                        workoutExercise={toReadOnlyWorkoutExercise(h)}
+                        readOnly
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
