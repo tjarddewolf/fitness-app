@@ -1,6 +1,7 @@
 """Personal workout log endpoints. Each user only ever sees/creates their own rows."""
 import datetime
 import json
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
@@ -81,6 +82,26 @@ async def list_my_logs(
         await db.execute(stmt.order_by(WorkoutLog.log_date.desc()).offset(offset).limit(limit))
     ).scalars().unique().all()
     return WorkoutLogListOut(total=total, items=[_to_out(r) for r in rows])
+
+
+@router.get("/last", response_model=WorkoutLogOut)
+async def last_log_for_exercise(
+    exercise_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Most recent log row for one exercise — prefill for the Log screen (DESIGN.md §4.1/§8)."""
+    row = (
+        await db.execute(
+            select(WorkoutLog)
+            .where(WorkoutLog.user_id == user.id, WorkoutLog.exercise_id == exercise_id)
+            .order_by(WorkoutLog.log_date.desc(), WorkoutLog.created_at.desc())
+            .limit(1)
+        )
+    ).scalars().first()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="No logs for this exercise")
+    return _to_out(row)
 
 
 @router.get("/summary", response_model=SummaryOut)

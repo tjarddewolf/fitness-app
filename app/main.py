@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import models  # noqa: F401  (registers models)
 from app.config import get_settings
 from app.database import engine
-from app.routers import auth, exercises, logs
+from app.routers import auth, daily, exercises, export, logs, workouts
 
 settings = get_settings()
 
@@ -40,6 +40,9 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(exercises.router)
 app.include_router(logs.router)
+app.include_router(workouts.router)
+app.include_router(daily.router)
+app.include_router(export.router)
 
 
 @app.get("/health", tags=["meta"])

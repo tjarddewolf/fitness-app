@@ -14,8 +14,10 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
+    UniqueConstraint,
     Uuid,
     func,
 )
@@ -38,6 +40,10 @@ class User(Base):
     display_name: Mapped[str] = mapped_column(String(80), nullable=False)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Settings (DESIGN.md §4.5/§6)
+    units: Mapped[str] = mapped_column(String(3), default="kg", nullable=False)
+    default_rest_s: Mapped[int] = mapped_column(Integer, default=90, nullable=False)
+    weekly_goal: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -101,6 +107,14 @@ class WorkoutLog(Base):
     notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
     sets_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON string
     volume_kg: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    # Workout-session fields (DESIGN.md §6/§8): rows of one workout share session_id.
+    # Legacy rows (pre-session) have session_id NULL and stand alone as single-exercise workouts.
+    session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, index=True)
+    workout_name: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    started_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    duration_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    position: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # exercise order
+    session_notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -110,4 +124,35 @@ class WorkoutLog(Base):
 
     __table_args__ = (
         Index("ix_logs_user_date", "user_id", "log_date"),
+    )
+
+
+class DailyMetric(Base):
+    """One daily check-in per user per date (DESIGN.md §4.3/§6)."""
+
+    __tablename__ = "daily_metrics"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_uuid_pk)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    date: Mapped[datetime.date] = mapped_column(Date, nullable=False)
+    bodyweight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sleep_h: Mapped[float | None] = mapped_column(Float, nullable=True)
+    calories: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    protein_g: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    recovery: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 1-5
+    notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    user: Mapped[User] = relationship()
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "date", name="uq_daily_user_date"),
+        Index("ix_daily_user_date", "user_id", "date"),
     )

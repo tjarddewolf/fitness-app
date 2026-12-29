@@ -9,7 +9,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import get_db
 from app.models import InviteLink, User
-from app.schemas import InviteOut, LoginRequest, RegisterRequest, TokenResponse, UserOut
+from app.schemas import (
+    InviteOut,
+    LoginRequest,
+    PasswordChangeIn,
+    RegisterRequest,
+    SettingsIn,
+    SettingsOut,
+    TokenResponse,
+    UserOut,
+)
 from app.security import (
     create_access_token,
     get_current_user,
@@ -76,6 +85,40 @@ async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)):
 @router.get("/me", response_model=UserOut)
 async def me(user: User = Depends(get_current_user)):
     return user
+
+
+@router.get("/me/settings", response_model=SettingsOut)
+async def get_settings(user: User = Depends(get_current_user)):
+    return SettingsOut(
+        units=user.units, default_rest_s=user.default_rest_s, weekly_goal=user.weekly_goal
+    )
+
+
+@router.put("/me/settings", response_model=SettingsOut)
+async def put_settings(
+    body: SettingsIn,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    user.units = body.units
+    user.default_rest_s = body.default_rest_s
+    user.weekly_goal = body.weekly_goal
+    await db.commit()
+    return SettingsOut(
+        units=user.units, default_rest_s=user.default_rest_s, weekly_goal=user.weekly_goal
+    )
+
+
+@router.put("/me/password", status_code=status.HTTP_204_NO_CONTENT)
+async def change_password(
+    body: PasswordChangeIn,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if not verify_password(body.current_password, user.hashed_password):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
+    user.hashed_password = hash_password(body.new_password)
+    await db.commit()
 
 
 # --- Invite management: admin only ---
