@@ -29,16 +29,20 @@ Completed:
 - `src/lib/api.ts` is entirely **dev stubs** (sample catalog of 17 real CSV rows, `getLastSet` → null, `saveWorkout` no-op, `listWorkouts` sample data, daily metrics in-memory). §7.8 replaces them with real fetch calls; tests mock this module.
 - Fixed `tsconfig.app.json`: removed `baseUrl` (removed in TypeScript 7). Typecheck: `npx tsc --noEmit -p tsconfig.app.json`.
 
+- Guest catalog follow-up (current uncommitted change): `frontend/src/lib/guest-catalog.ts` contains all **2,876** source exercises and is lazy-loaded only when `api.listExercises()` is called without a JWT. `scripts/generate_guest_catalog.py` regenerates it from `data/exercises.csv.gz`; deterministic guest IDs and the original `sample-01`…`sample-17` IDs preserve existing guest data. The backend `GET /api/exercises` remains authentication-protected. The catalog is shipped to guest browsers, so it is not secret from someone inspecting the frontend bundle.
+
 Last verified results (system Node, no PATH prefix):
-- Frontend: `npm test` — **165 tests passed** (19 files).
+- Frontend focused catalog/API tests: `npm test -- src/lib/api.test.ts` — **14 passed**.
+- Frontend full suite: **166 tests passed across 19 files**, but Vitest exits 1 for **2 pre-existing unhandled rejections** in `App.test.tsx` (the stored-token case renders real API calls without a fetch mock). The identical errors reproduce on an untouched `HEAD` archive; they are not caused by the guest-catalog change.
 - Frontend typecheck: `npx tsc --noEmit -p tsconfig.app.json` — **clean**.
 - Frontend lint: **0 errors, 2 warnings** (pre-existing generated shadcn `only-export-components` warnings for button/badge variant exports).
-- Backend: `DATABASE_URL=sqlite+aiosqlite:///./test.db pytest` — **18 tests passed, zero warnings** (was 4 tests + an `anyio_backend` config warning; the stray `anyio_backend` line was removed from `pytest.ini`, fixtures moved to `tests/conftest.py`).
-- `npm run build` has **never run** — denied by the approval callback in an earlier session; do not retry without explicit approval, and never report it as passing.
+- Backend: `DATABASE_URL=sqlite+aiosqlite:///./test.db pytest` — **18 passed, zero warnings**.
+- `npm run build` — **passes** (3,001 modules). Main JS 898.92 kB (273.65 kB gzip), separate lazy guest catalog 891.20 kB (170.52 kB gzip), CSS 47.01 kB (9.64 kB gzip). The catalog marker is present only in the guest chunk. The existing chunk-size warning remains non-blocking.
+- Independent validation compared all 2,876 generated rows with the CSV, checked unique IDs and normalized descriptions, and confirmed regeneration is byte-for-byte deterministic.
 
 Approval denials (do not retry the same routes):
 - `rm` of Vite demo leftovers (`src/App.css`, `src/assets/*`, `public/icons.svg`) was denied early on; they were later committed as-is (unreferenced, harmless).
-- `npm run build` denied in a previous session (see above).
+- `npm run build` was denied in an early session, but was explicitly approved later and now passes; do not treat the old denial as a current blocker.
 
 No backend source files have been changed.
 
@@ -62,13 +66,13 @@ No backend source files have been changed.
 
 ## Immediate next actions
 
-1. **Manual browser click-through** (servers are already running — the user's own uvicorn `--reload` on :8000 and vite on :5173, both with current code): open http://localhost:5173, log in as **e2e@example.com / e2epassword456** (e2e user created during verification; admin; has 1 workout "E2E Push", 1 daily check-in, settings lbs/120/4). Click through Log → History → Daily → Progress → Me; also try "Continue as guest" in a private window (guest data persists in localStorage across reloads). Delete the e2e user afterwards if unwanted: `DELETE FROM users WHERE email='e2e@example.com';` (cascades logs/daily).
+1. **Manual browser click-through** (servers running: the user's own uvicorn `--reload` on :8000 and vite on :5173): open http://localhost:5173. The e2e user was deleted during post-e2e cleanup (2026-06-25), so those credentials no longer work. To log in: register a fresh account with the remaining invite token (`SELECT token FROM invite_links;` → open `http://localhost:5173/register/<token>`), then promote to admin via SQL if needed (`UPDATE users SET is_admin=true WHERE email='...';`). Click through Log → History → Daily → Progress → Me; also try "Continue as guest" in a private window (guest data persists in localStorage across reloads).
 2. **Optional follow-ups** (not implemented, flag if wanted):
-   - Guest catalog is only the bundled 17 sample exercises; making `GET /api/exercises` public (no auth) would give guests the full 2,876-row catalog — product decision.
-   - Guest → account data migration on first login (currently guest localStorage data is NOT synced; the Me screen says so).
+   - Guest → account data migration on first login (currently guest localStorage data is NOT synced; the Me screen says so). Guest catalog IDs are browser-local and are not backend UUIDs, so migration would need name-based matching or a separate mapping.
    - Unit conversion (kg/lbs) across screens — setting is stored but not applied.
-   - Optional: JS chunk is 899.71 kB (273.56 kB gzip, mostly recharts) — code-split if it ever matters.
-3. **Dev DB was migrated non-destructively** (ALTER TABLE ADD COLUMN for users/workout_logs + index; daily_metrics already existed) — the drop/recreate path was NOT needed. Existing seed data (2,876 exercises, 1 invite) preserved.
+   - Optional: main JS chunk is 898.92 kB (273.65 kB gzip, mostly recharts) — code-split if it ever matters. The 2,876-row guest catalog is already split into its own lazy chunk.
+3. **Regenerate the guest catalog after changing `data/exercises.csv.gz`** (from the repository root): `python3 scripts/generate_guest_catalog.py`. Commit the generated `frontend/src/lib/guest-catalog.ts` together with the CSV change.
+4. **Dev DB was migrated non-destructively** (ALTER TABLE ADD COLUMN for users/workout_logs + index; daily_metrics already existed) — the drop/recreate path was NOT needed. Existing seed data (2,876 exercises, 1 invite) preserved.
 
 Reference commands — frontend checks (system Node is on PATH, no prefix needed):
 
@@ -77,6 +81,7 @@ cd /home/tjard/code/fitness-app/frontend
 npm test
 npm run lint
 npx tsc --noEmit -p tsconfig.app.json
+npm run build
 ```
 
 Backend tests:
@@ -111,8 +116,8 @@ DATABASE_URL=sqlite+aiosqlite:///./test.db pytest
 ## Current frontend caveats
 
 - All five screens (Log, History, Daily, Progress, Me) plus Login/Register are implemented; no placeholders remain.
-- `src/lib/api.ts` is a **facade**: guest mode (no JWT) persists to localStorage (`fitboii_guest_workouts` / `fitboii_guest_daily` / `fitboii_guest_settings`, catalog = 17 bundled sample exercises); logged-in mode fetches the real backend with the JWT from `fitboii_token` — **verified end-to-end against the live backend** (see above). Auth state: `src/lib/auth.ts` + `src/lib/auth-provider.tsx`; guard in `App.tsx`. Vite dev proxy: `/api` → `http://localhost:8000` (verified through :5173).
-- Guest limitations: 17-exercise catalog, no guest→account migration, data per-browser in localStorage.
+- `src/lib/api.ts` is a **facade**: guest mode (no JWT) persists to localStorage (`fitboii_guest_workouts` / `fitboii_guest_daily` / `fitboii_guest_settings`) and lazy-loads the full 2,876-row bundled catalog from `src/lib/guest-catalog.ts`; logged-in mode fetches the real backend with the JWT from `fitboii_token` — **verified end-to-end against the live backend** (see above). Auth state: `src/lib/auth.ts` + `src/lib/auth-provider.tsx`; guard in `App.tsx`. Vite dev proxy: `/api` → `http://localhost:8000` (verified through :5173).
+- Guest limitations: no guest→account migration, data per-browser in localStorage, and the bundled catalog is visible to anyone who inspects the guest frontend chunk. The backend catalog endpoint remains private.
 - Build verified: `npm run build` + `vite preview` both pass (see End-to-end verification). `dist/` is gitignored.
 - Drag-to-reorder is implemented with dnd-kit but only reducer-level reorder is unit-tested (no simulated drag in jsdom).
 - History/Progress date filtering is still client-side (server params exist and are wired in `listWorkouts`; screens filter locally — fine at personal scale).

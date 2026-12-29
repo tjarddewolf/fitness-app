@@ -3,8 +3,9 @@
  *
  * Two modes, chosen per call by the presence of a JWT (see auth.ts):
  * - Guest mode (no token): data persists in localStorage under fitboii_guest_*
- *   keys; the exercise catalog is a bundled sample (the backend catalog
- *   requires auth). Export is client-side via buildExportCsv.
+ *   keys; the full exercise catalog is bundled in a lazy-loaded chunk so guest
+ *   mode works offline without making the backend endpoint public. Export is
+ *   client-side via buildExportCsv.
  * - Logged in: real fetch calls to the FastAPI backend (same-origin; the vite
  *   dev server proxies /api to uvicorn :8000).
  *
@@ -174,28 +175,6 @@ function guestDaily(): Record<string, DailyMetric> {
   return readJson<Record<string, DailyMetric>>(GUEST_DAILY_KEY, {})
 }
 
-/** Bundled sample catalog for guest mode (real rows from data/exercises.csv.gz).
- *  The full 2,876-row catalog requires an account (backend endpoint is authed). */
-const GUEST_CATALOG: Exercise[] = [
-  { id: 'sample-01', name: 'Back squat', muscle_group: 'Quadriceps', equipment: 'Barbell', type: 'Strength', level: 'Intermediate', description: 'The barbell back squat is a popular compound movement that emphasizes building the lower-body muscle groups and overall strength.' },
-  { id: 'sample-02', name: 'Incline dumbbell press', muscle_group: 'Chest', equipment: 'Dumbbell', type: 'Strength', level: 'Intermediate', description: 'The incline dumbbell bench press is a popular upper-body exercise targeting the upper pectoral muscles.' },
-  { id: 'sample-03', name: 'Pull-ups (band-assisted)', muscle_group: 'Lats', equipment: 'Bands', type: 'Strength', level: 'Intermediate', description: '' },
-  { id: 'sample-04', name: 'Dead bug (reps/side)', muscle_group: 'Abdominals', equipment: 'Bodyweight', type: 'Strength', level: 'Intermediate', description: '' },
-  { id: 'sample-05', name: 'Romanian deadlift', muscle_group: 'Hamstrings', equipment: 'Barbell', type: 'Strength', level: 'Intermediate', description: '' },
-  { id: 'sample-06', name: 'Chest-supported row', muscle_group: 'Middle Back', equipment: 'Dumbbell', type: 'Strength', level: 'Intermediate', description: '' },
-  { id: 'sample-07', name: 'Hip thrust', muscle_group: 'Glutes', equipment: 'Barbell', type: 'Powerlifting', level: 'Intermediate', description: '' },
-  { id: 'sample-08', name: 'Farmer carry (m)', muscle_group: 'Forearms', equipment: 'Other', type: 'Strongman', level: 'Intermediate', description: '' },
-  { id: 'sample-09', name: 'Arnold press', muscle_group: 'Shoulders', equipment: 'Dumbbell', type: 'Strength', level: 'Intermediate', description: '' },
-  { id: 'sample-10', name: 'Dips', muscle_group: 'Triceps', equipment: 'Bodyweight', type: 'Strength', level: 'Intermediate', description: '' },
-  { id: 'sample-11', name: 'Dumbbell curl', muscle_group: 'Biceps', equipment: 'Dumbbell', type: 'Strength', level: 'Intermediate', description: '' },
-  { id: 'sample-12', name: 'Calf raise', muscle_group: 'Calves', equipment: 'Bodyweight', type: 'Strength', level: 'Intermediate', description: '' },
-  { id: 'sample-13', name: '30 Day Back Barbell Rack Pull', muscle_group: 'Lower Back', equipment: 'Barbell', type: 'Strength', level: 'Intermediate', description: '' },
-  { id: 'sample-14', name: 'Adductor SMR', muscle_group: 'Adductors', equipment: 'Foam roller', type: 'Stretching', level: 'Beginner', description: '' },
-  { id: 'sample-15', name: 'Band seated row', muscle_group: 'Traps', equipment: 'Bands', type: 'Strength', level: 'Intermediate', description: '' },
-  { id: 'sample-16', name: 'Cross-over jack', muscle_group: 'Abductors', equipment: 'Bodyweight', type: 'Strength', level: 'Intermediate', description: '' },
-  { id: 'sample-17', name: 'Isometric Neck Exercise - Front And Back', muscle_group: 'Neck', equipment: 'Bodyweight', type: 'Strength', level: 'Beginner', description: '' },
-]
-
 // ---------- mappings ----------
 
 function workoutToApi(workout: Workout) {
@@ -290,7 +269,12 @@ export async function register(
 // ---------- exercises ----------
 
 export async function listExercises(): Promise<Exercise[]> {
-  if (!authed()) return GUEST_CATALOG
+  if (!authed()) {
+    // Keep the ~0.9 MB offline catalog out of the main bundle and only load it
+    // for guests. Authenticated users fetch the same source rows from the API.
+    const { GUEST_CATALOG } = await import('./guest-catalog')
+    return GUEST_CATALOG
+  }
   const all: Exercise[] = []
   let page = 1
   for (;;) {

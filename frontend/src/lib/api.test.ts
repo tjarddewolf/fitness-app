@@ -52,11 +52,23 @@ beforeEach(() => {
 })
 
 describe('guest mode (no token)', () => {
-  it('returns the bundled catalog without fetching', async () => {
+  it('returns the full bundled catalog without fetching', async () => {
     const exercises = await api.listExercises()
-    expect(exercises.length).toBeGreaterThan(0)
+    expect(exercises).toHaveLength(2876)
+    expect(new Set(exercises.map((exercise) => exercise.id)).size).toBe(2876)
+    expect(new Set(exercises.map((exercise) => exercise.name)).size).toBe(2876)
     expect(exercises[0]).toHaveProperty('muscle_group')
+    expect(exercises.find((exercise) => exercise.name === 'Zercher squat')).toBeDefined()
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('preserves the original sample IDs for existing guest workouts', async () => {
+    const exercises = await api.listExercises()
+    expect(exercises.find((exercise) => exercise.name === 'Back squat')?.id).toBe('sample-01')
+    expect(
+      exercises.find((exercise) => exercise.name === 'Isometric Neck Exercise - Front And Back')
+        ?.id,
+    ).toBe('sample-17')
   })
 
   it('round-trips workouts through localStorage', async () => {
