@@ -30,7 +30,7 @@ npm run build
 npm run preview -- --host 127.0.0.1
 ```
 
-The preview is http://127.0.0.1:4173. Deploy `dist/` at the domain root, not a subpath.
+The preview is http://127.0.0.1:4173. Root deployments use `dist/` at the domain root. For repository-subpath hosting, see GitHub Pages below.
 
 Checks:
 
@@ -90,6 +90,28 @@ CSV limitations and duplicate rules:
 The first online visit must install the service worker. After installation, the app shell, catalog, and IndexedDB data are available offline. Offline installation and iOS/Android prompts still need a real-device browser check; unit tests and artifact inspection do not replace that check.
 
 The complete exercise catalog is intentionally **public** in the static JavaScript bundle. It cannot be made secret while also being available offline.
+
+## GitHub Pages
+
+The workflow in `.github/workflows/pages.yml` tests, builds, and deploys `main` and `feat/static-public` with GitHub Actions. In **Settings → Pages → Build and deployment**, set **Source** to **GitHub Actions**. The project site is:
+
+https://tjarddewolf.github.io/fitness-app/
+
+Pages builds set `VITE_BASE_PATH=/fitness-app/`. Vite asset URLs, the React Router basename, the web manifest, service-worker registration/precache, and the offline fallback all use that base. The generated `404.html` provides the SPA deep-link fallback. Root deployments remain the default when `VITE_BASE_PATH` is unset.
+
+To reproduce the Pages build locally:
+
+```bash
+cd /home/tjard/code/fitness-app/frontend
+export PATH=/usr/bin:/bin
+export VITE_BASE_PATH=/fitness-app/
+npm run build
+npm run preview
+```
+
+Open `http://localhost:4173/fitness-app/`. Run `unset VITE_BASE_PATH` before a root build.
+
+Pages availability for private repositories depends on the GitHub plan. This deployment assumes a public repository; the bundled exercise catalog is public, while workout data remains in each browser's local storage.
 
 ## Cloudflare Pages phone preview
 

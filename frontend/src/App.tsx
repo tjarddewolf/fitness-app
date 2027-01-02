@@ -34,22 +34,26 @@ function Guard({ children }: { children: ReactNode }) {
   return canAccess ? <>{children}</> : <Navigate to="/login" replace />
 }
 
+function AppRouter({ children }: { children: ReactNode }) {
+  return <BrowserRouter basename={import.meta.env.BASE_URL}>{children}</BrowserRouter>
+}
+
 export function StaticApp() {
   return (
-    <BrowserRouter>
+    <AppRouter>
       <StaticAuthProvider>
         <SettingsProvider>
           <AppRoutes />
         </SettingsProvider>
       </StaticAuthProvider>
-    </BrowserRouter>
+    </AppRouter>
   )
 }
 
 export default function App() {
   if (STATIC_MODE) return <StaticApp />
   return (
-    <BrowserRouter>
+    <AppRouter>
       <AuthProvider>
         <SettingsProvider>
           <Routes>
@@ -66,6 +70,6 @@ export default function App() {
           </Routes>
         </SettingsProvider>
       </AuthProvider>
-    </BrowserRouter>
+    </AppRouter>
   )
 }

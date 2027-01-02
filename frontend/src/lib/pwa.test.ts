@@ -18,6 +18,7 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, 'serviceWorker')
   Reflect.deleteProperty(document, 'readyState')
   registerMock.mockReset()
+  vi.unstubAllEnvs()
   vi.restoreAllMocks()
 })
 
@@ -29,6 +30,16 @@ describe('service-worker registration', () => {
 
     registerServiceWorker()
     expect(registerMock).toHaveBeenCalledWith('/sw.js')
+  })
+
+  it('uses the Vite base path for a GitHub Pages project site', () => {
+    vi.stubEnv('BASE_URL', '/fitness-app/')
+    registerMock.mockResolvedValue(undefined)
+    installServiceWorker()
+    readyState('complete')
+
+    registerServiceWorker()
+    expect(registerMock).toHaveBeenCalledWith('/fitness-app/sw.js')
   })
 
   it('waits for load and registers only once', () => {

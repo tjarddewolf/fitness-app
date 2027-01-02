@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StaticApp } from './App'
 
 const mocks = vi.hoisted(() => ({
@@ -31,6 +31,10 @@ beforeEach(() => {
   })
 })
 
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
+
 describe('StaticApp', () => {
   it('redirects auth URLs to the app instead of showing login', async () => {
     window.history.pushState({}, '', '/login')
@@ -52,5 +56,18 @@ describe('StaticApp', () => {
     expect(screen.queryByRole('button', { name: 'Change password' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Log out' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Create invite' })).not.toBeInTheDocument()
+  })
+
+  it('honors the GitHub Pages project base path', async () => {
+    vi.stubEnv('BASE_URL', '/fitness-app/')
+    window.history.pushState({}, '', '/fitness-app/login')
+    render(<StaticApp />)
+
+    expect(await screen.findByLabelText('Workout name')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/fitness-app/')
+    expect(screen.getByRole('link', { name: 'History' })).toHaveAttribute(
+      'href',
+      '/fitness-app/history',
+    )
   })
 })
