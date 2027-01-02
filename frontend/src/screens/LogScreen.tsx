@@ -91,6 +91,7 @@ export function LogScreen() {
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [saveOpen, setSaveOpen] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
   const pickerRef = useRef<HTMLInputElement>(null)
   const navigate = useNavigate()
 
@@ -145,9 +146,12 @@ export function LogScreen() {
 
   const handleSave = async () => {
     setSaving(true)
+    setSaveError(null)
     try {
       await api.saveWorkout(workout)
       navigate('/progress')
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'Could not save the workout.')
     } finally {
       setSaving(false)
     }
@@ -262,6 +266,11 @@ export function LogScreen() {
               Saving ends the timer for this session.
             </DialogDescription>
           </DialogHeader>
+          {saveError && (
+            <p role="alert" className="text-sm text-rose-400">
+              {saveError}
+            </p>
+          )}
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
             <dt className="text-slate-500">Workout</dt>
             <dd className="text-slate-100">{workout.name}</dd>

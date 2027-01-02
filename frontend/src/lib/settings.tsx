@@ -46,7 +46,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let live = true
-    const requestId = ++preferenceRequestRef.current
     api.getSettings()
       .then((s) => {
         if (live) setSettings(s)
@@ -55,6 +54,14 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         // Keep the last usable settings if a request fails; the Me screen
         // exposes its own loading error for the settings form.
       })
+    return () => {
+      live = false
+    }
+  }, [token, isGuest, owner])
+
+  useEffect(() => {
+    let live = true
+    const requestId = ++preferenceRequestRef.current
     if (token || isGuest) {
       api.getPreferredExercises()
         .then((items) => {
@@ -110,6 +117,12 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  const reloadSettings = async () => {
+    const next = await api.getSettings()
+    setSettings(next)
+    return next
+  }
+
   const reloadPreferredExercises = () => {
     if (!token && !isGuest) return
     preferenceRequestRef.current += 1
@@ -122,6 +135,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       value={{
         settings,
         saveSettings,
+        reloadSettings,
         preferredExercises,
         preferencesStatus,
         preferencesError,

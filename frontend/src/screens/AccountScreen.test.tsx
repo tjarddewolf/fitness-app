@@ -6,9 +6,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AccountScreen } from './AccountScreen'
 import * as api from '@/lib/api'
 import { storeToken } from '@/lib/auth'
+import { LEGACY_CSV_EXPORT_HEADER } from '@/lib/csv'
 import { AuthProvider } from '@/lib/auth-provider'
 import { SettingsProvider } from '@/lib/settings'
-import type { Exercise, InviteLink } from '@/lib/types'
+import type { Exercise, GuestDataSnapshot, InviteLink } from '@/lib/types'
 import { MAX_PREFERRED_EXERCISES } from '@/lib/exercises'
 import { daysAgoISO } from '@/lib/progress'
 import { toISODate } from '@/lib/workout-utils'
@@ -30,6 +31,10 @@ vi.mock('@/lib/api', () => ({
   getPreferredExercises: vi.fn(),
   savePreferredExercises: vi.fn(),
   exportCsv: vi.fn(),
+  exportJsonBackup: vi.fn(),
+  parseJsonBackup: vi.fn(),
+  restoreJsonBackup: vi.fn(),
+  importCsv: vi.fn(),
   login: vi.fn(),
   register: vi.fn(),
 }))
@@ -43,6 +48,17 @@ function renderScreen(ui: ReactNode) {
 
 function renderPreferences() {
   storeToken('token')
+  return renderScreen(
+    <AuthProvider>
+      <SettingsProvider>
+        <AccountScreen />
+      </SettingsProvider>
+    </AuthProvider>,
+  )
+}
+
+function renderGuest() {
+  localStorage.setItem('fitboii_guest', '1')
   return renderScreen(
     <AuthProvider>
       <SettingsProvider>
@@ -84,6 +100,44 @@ const DEFAULT_PREFERENCES = [
 ]
 const EXTRA_EXERCISE = exercise('ex6', 'Overhead press')
 const CATALOG = [...DEFAULT_PREFERENCES, EXTRA_EXERCISE]
+const BACKUP_SNAPSHOT: GuestDataSnapshot = {
+  workouts: [
+    {
+      id: 'w1',
+      name: 'Push day',
+      date: '2026-02-14',
+      dailyMetricId: '2026-02-14',
+      exercises: [],
+    },
+  ],
+  dailyMetrics: [
+    {
+      date: '2026-02-14',
+      bodyweight_kg: 82.5,
+      sleep_h: null,
+      calories: null,
+      protein_g: null,
+      recovery: null,
+      notes: '',
+    },
+  ],
+  settings: { units: 'kg', defaultRestS: 90, weeklyGoal: 3 },
+  preferredExerciseNames: ['Bench press'],
+}
+const RESTORE_RESULT = {
+  workoutsAdded: 1,
+  workoutsSkipped: 0,
+  dailyAdded: 1,
+  dailySkipped: 0,
+  settingsChanged: true,
+  preferencesChanged: true,
+}
+
+function transferFile(name: string, content: string, type: string): File {
+  const file = new File([content], name, { type })
+  Object.defineProperty(file, 'text', { value: () => Promise.resolve(content) })
+  return file
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -129,6 +183,10 @@ beforeEach(() => {
   mockedApi.getSettings.mockResolvedValue({ units: 'kg', defaultRestS: 90, weeklyGoal: 3 })
   mockedApi.saveSettings.mockResolvedValue(undefined)
   mockedApi.exportCsv.mockResolvedValue(undefined)
+  mockedApi.exportJsonBackup.mockResolvedValue(undefined)
+  mockedApi.parseJsonBackup.mockReturnValue(BACKUP_SNAPSHOT)
+  mockedApi.restoreJsonBackup.mockResolvedValue(RESTORE_RESULT)
+  mockedApi.importCsv.mockResolvedValue(RESTORE_RESULT)
 })
 
 describe('AccountScreen (logged in)', () => {
@@ -467,5 +525,144 @@ describe('AccountScreen (guest mode)', () => {
     // Settings and export still work for guests.
     expect(await screen.findByLabelText('Default rest (s)')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '⬇ Export CSV' })).toBeInTheDocument()
+  })
+})
+
+describe('AccountScreen local backup and restore', () => {
+  it('downloads a JSON backup', async () => {
+    const user = userEvent.setup()
+    renderGuest()
+    await screen.findByLabelText('Default rest (s)')
+
+    await user.click(screen.getByRole('button', { name: '⬇ Download JSON backup' }))
+    await waitFor(() => expect(mockedApi.exportJsonBackup).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('JSON backup downloaded.')).toBeInTheDocument()
+  })
+
+  it('shows validation errors without opening a restore dialog', async () => {
+    mockedApi.parseJsonBackup.mockImplementation(() => {
+      throw new Error('Invalid backup')
+    })
+    const user = userEvent.setup()
+    renderGuest()
+    await screen.findByLabelText('Default rest (s)')
+
+    await user.upload(
+      screen.getByLabelText('JSON backup file'),
+      transferFile('invalid.json', 'not json', 'application/json'),
+    )
+    expect(await screen.findByText('Invalid backup')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mockedApi.restoreJsonBackup).not.toHaveBeenCalled()
+  })
+
+  it('allows replacement to be cancelled without writing', async () => {
+    const user = userEvent.setup()
+    renderGuest()
+    await screen.findByLabelText('Default rest (s)')
+
+    await user.click(screen.getByRole('button', { name: 'Replace from JSON' }))
+    await user.upload(
+      screen.getByLabelText('JSON backup file'),
+      transferFile('backup.json', '{"backup":true}', 'application/json'),
+    )
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Replace all local data?')
+    expect(mockedApi.restoreJsonBackup).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(mockedApi.restoreJsonBackup).not.toHaveBeenCalled()
+  })
+
+  it('restores only after confirmation and refreshes providers', async () => {
+    const user = userEvent.setup()
+    renderGuest()
+    await screen.findByLabelText('Default rest (s)')
+    mockedApi.getSettings.mockClear()
+    mockedApi.getPreferredExercises.mockClear()
+
+    await user.click(screen.getByRole('button', { name: 'Replace from JSON' }))
+    await user.upload(
+      screen.getByLabelText('JSON backup file'),
+      transferFile('backup.json', '{"backup":true}', 'application/json'),
+    )
+    await user.click(await screen.findByRole('button', { name: 'Replace everything' }))
+
+    await waitFor(() =>
+      expect(mockedApi.restoreJsonBackup).toHaveBeenCalledWith('{"backup":true}', 'replace'),
+    )
+    expect(
+      await screen.findByText(
+        'Restore complete: 1 workout and 1 check-in added. Settings and preferences restored.',
+      ),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(mockedApi.getSettings).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(mockedApi.getPreferredExercises).toHaveBeenCalledTimes(1))
+  })
+
+  it('shows restore failures inside the confirmation dialog', async () => {
+    mockedApi.restoreJsonBackup.mockRejectedValue(new Error('Restore failed'))
+    const user = userEvent.setup()
+    renderGuest()
+    await screen.findByLabelText('Default rest (s)')
+
+    await user.click(screen.getByRole('button', { name: 'Replace from JSON' }))
+    await user.upload(
+      screen.getByLabelText('JSON backup file'),
+      transferFile('backup.json', '{"backup":true}', 'application/json'),
+    )
+    await user.click(await screen.findByRole('button', { name: 'Replace everything' }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('Restore failed')).toBeInTheDocument()
+  })
+
+  it('requires explicit confirmation before importing a legacy workout CSV', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderGuest()
+    await screen.findByLabelText('Default rest (s)')
+    const text = `${LEGACY_CSV_EXPORT_HEADER}\nworkout,legacy-row`
+
+    await user.upload(
+      screen.getByLabelText('CSV import file'),
+      transferFile('legacy.csv', text, 'text/csv'),
+    )
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(mockedApi.importCsv).not.toHaveBeenCalled()
+    expect(await screen.findByText('Import cancelled; no data changed.')).toBeInTheDocument()
+
+    confirm.mockReturnValue(true)
+    await user.upload(
+      screen.getByLabelText('CSV import file'),
+      transferFile('legacy.csv', text, 'text/csv'),
+    )
+    await waitFor(() =>
+      expect(mockedApi.importCsv).toHaveBeenCalledWith(text, { allowLegacy: true }),
+    )
+    confirm.mockRestore()
+  })
+
+  it('reports CSV duplicates and keeps existing data', async () => {
+    mockedApi.importCsv.mockResolvedValue({
+      workoutsAdded: 0,
+      workoutsSkipped: 2,
+      dailyAdded: 0,
+      dailySkipped: 1,
+      settingsChanged: false,
+      preferencesChanged: false,
+    })
+    const user = userEvent.setup()
+    renderGuest()
+    await screen.findByLabelText('Default rest (s)')
+
+    await user.upload(
+      screen.getByLabelText('CSV import file'),
+      transferFile('export.csv', 'csv content', 'text/csv'),
+    )
+    await waitFor(() => expect(mockedApi.importCsv).toHaveBeenCalledWith('csv content'))
+    expect(
+      await screen.findByText(/3 duplicates skipped; existing data was kept/),
+    ).toBeInTheDocument()
   })
 })

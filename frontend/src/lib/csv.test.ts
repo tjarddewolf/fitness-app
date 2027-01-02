@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { buildExportCsv, downloadCsv, workoutsToCsv } from './csv'
+import { CSV_EXPORT_HEADER, buildExportCsv, downloadCsv, workoutsToCsv } from './csv'
 import type { DailyMetric, HistoryWorkout } from './types'
 
 const WORKOUTS: HistoryWorkout[] = [
@@ -79,24 +79,24 @@ describe('buildExportCsv', () => {
 
   it('writes a unified header with workout rows then daily rows', () => {
     const lines = buildExportCsv(WORKOUTS, [metric]).split('\n')
-    expect(lines[0]).toBe(
-      'type,date,workout,exercise,set,reps,weight_kg,rir,rest,bodyweight_kg,sleep_h,calories,protein_g,recovery,notes',
+    expect(lines[0]).toBe(CSV_EXPORT_HEADER)
+    expect(lines[1]).toBe(
+      'workout,2026-02-14,Push day,Bench press,1,8,80,2,90,,,,,,,w1,h1,,,',
     )
-    expect(lines[1]).toBe('workout,2026-02-14,Push day,Bench press,1,8,80,2,90,,,,,,')
-    expect(lines[2]).toBe('workout,2026-02-14,Push day,Bench press,2,6,82.5,,120,,,,,,')
-    expect(lines[3]).toBe('daily,2026-02-13,,,,,,,,82.5,7.5,2200,180,2,felt good')
+    expect(lines[2]).toBe(
+      'workout,2026-02-14,Push day,Bench press,2,6,82.5,,120,,,,,,,w1,h1,,,',
+    )
+    expect(lines[3]).toBe('daily,2026-02-13,,,,,,,,82.5,7.5,2200,180,2,felt good,,,,,')
     expect(lines).toHaveLength(4)
   })
 
   it('leaves null daily fields empty and quotes notes with commas', () => {
     const sparse: DailyMetric = { ...metric, bodyweight_kg: null, sleep_h: null, notes: 'a, b' }
     const lines = buildExportCsv([], [sparse]).split('\n')
-    expect(lines[1]).toBe('daily,2026-02-13,,,,,,,,,,2200,180,2,"a, b"')
+    expect(lines[1]).toBe('daily,2026-02-13,,,,,,,,,,2200,180,2,"a, b",,,,,')
   })
 
   it('returns just the header when both inputs are empty', () => {
-    expect(buildExportCsv([], [])).toBe(
-      'type,date,workout,exercise,set,reps,weight_kg,rir,rest,bodyweight_kg,sleep_h,calories,protein_g,recovery,notes',
-    )
+    expect(buildExportCsv([], [])).toBe(CSV_EXPORT_HEADER)
   })
 })

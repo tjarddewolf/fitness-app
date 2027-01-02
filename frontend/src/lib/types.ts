@@ -54,6 +54,11 @@ export interface HistoryWorkout {
   date: string
   /** Backend daily_metrics UUID; guests use the ISO date. Optional for old local data. */
   dailyMetricId?: string | null
+  /** Session metadata is optional only for legacy local records. */
+  notes?: string
+  /** ISO timestamp; null/unset for legacy records. */
+  startedAt?: string | null
+  durationS?: number | null
   exercises: HistoryExercise[]
 }
 
@@ -93,4 +98,27 @@ export interface Settings {
   units: 'kg' | 'lbs'
   defaultRestS: number
   weeklyGoal: number
+}
+
+/** Complete local data used by the versioned JSON backup format. */
+export interface GuestDataSnapshot {
+  workouts: HistoryWorkout[]
+  dailyMetrics: DailyMetric[]
+  settings: Settings
+  /** Ordered catalog names; [] is intentional, not uninitialized. */
+  preferredExerciseNames: string[]
+}
+
+/** CSV transfers contain only the fields present in that format. */
+export type GuestDataPatch = Partial<GuestDataSnapshot>
+
+export type GuestRestoreMode = 'merge' | 'replace'
+
+export interface GuestRestoreResult {
+  workoutsAdded: number
+  workoutsSkipped: number
+  dailyAdded: number
+  dailySkipped: number
+  settingsChanged: boolean
+  preferencesChanged: boolean
 }

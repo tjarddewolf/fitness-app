@@ -6,7 +6,14 @@
  * deliberately left in place as a backup. Existing IndexedDB records win any
  * conflicts during that import.
  */
-import type { DailyMetric, HistoryWorkout, Settings } from './types'
+import type {
+  DailyMetric,
+  GuestDataPatch,
+  GuestDataSnapshot,
+  GuestRestoreResult,
+  HistoryWorkout,
+  Settings,
+} from './types'
 
 export const GUEST_DATABASE_NAME = 'fitboii-static'
 export const GUEST_DATABASE_VERSION = 1
@@ -416,6 +423,162 @@ export async function getGuestPreferredExerciseNames(): Promise<string[] | undef
 
 export async function putGuestPreferredExerciseNames(names: string[]): Promise<void> {
   await writeMeta(PREFERRED_EXERCISES_META_KEY, names)
+}
+
+function emptyRestoreResult(): GuestRestoreResult {
+  return {
+    workoutsAdded: 0,
+    workoutsSkipped: 0,
+    dailyAdded: 0,
+    dailySkipped: 0,
+    settingsChanged: false,
+    preferencesChanged: false,
+  }
+}
+
+function workoutNaturalKey(workout: HistoryWorkout): string {
+  return JSON.stringify([workout.date, workout.name])
+}
+
+/** Merge without overwriting existing user data and report duplicate counts. */
+export async function mergeGuestData(
+  data: GuestDataPatch,
+  options: { workoutConflict?: 'id' | 'natural-key' } = {},
+): Promise<GuestRestoreResult> {
+  const db = await readyDatabase()
+  const workoutConflict = options.workoutConflict ?? 'id'
+
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction([...STORES], 'readwrite')
+    const workoutStore = transaction.objectStore(WORKOUTS_STORE)
+    const dailyStore = transaction.objectStore(DAILY_STORE)
+    const metaStore = transaction.objectStore(META_STORE)
+    const result = emptyRestoreResult()
+
+    transaction.oncomplete = () => resolve(result)
+    transaction.onabort = () =>
+      reject(transaction.error ?? new Error('Guest data merge aborted'))
+
+    const workoutsRequest = workoutStore.getAll() as IDBRequest<WorkoutRecord[]>
+    const dailyRequest = dailyStore.getAll() as IDBRequest<DailyMetric[]>
+    const metaRequest = metaStore.getAll() as IDBRequest<MetaRecord[]>
+    let pendingReads = 3
+    let existingWorkouts: WorkoutRecord[] = []
+    let existingDaily: DailyMetric[] = []
+    let existingMeta: MetaRecord[] = []
+
+    const finishReads = () => {
+      pendingReads -= 1
+      if (pendingReads !== 0) return
+
+      const workoutIds = new Set(existingWorkouts.map((record) => record.id))
+      const workoutKeys = new Set(
+        existingWorkouts.map((record) => workoutNaturalKey(record.value)),
+      )
+      const dailyDates = new Set(existingDaily.map((metric) => metric.date))
+      const metaKeys = new Set(existingMeta.map((record) => record.key))
+      let nextOrder = existingWorkouts.reduce(
+        (maximum, record) => Math.max(maximum, (record.order ?? -1) + 1),
+        0,
+      )
+
+      for (const workout of data.workouts ?? []) {
+        const naturalKey = workoutNaturalKey(workout)
+        const duplicate =
+          workoutIds.has(workout.id) ||
+          (workoutConflict === 'natural-key' && workoutKeys.has(naturalKey))
+        if (duplicate) {
+          result.workoutsSkipped += 1
+          continue
+        }
+        addWithoutOverwrite(workoutStore, {
+          id: workout.id,
+          date: workout.date,
+          order: nextOrder,
+          value: workout,
+        })
+        nextOrder += 1
+        workoutIds.add(workout.id)
+        workoutKeys.add(naturalKey)
+        result.workoutsAdded += 1
+      }
+
+      for (const metric of data.dailyMetrics ?? []) {
+        if (dailyDates.has(metric.date)) {
+          result.dailySkipped += 1
+          continue
+        }
+        addWithoutOverwrite(dailyStore, metric)
+        dailyDates.add(metric.date)
+        result.dailyAdded += 1
+      }
+
+      if (data.settings !== undefined && !metaKeys.has(SETTINGS_META_KEY)) {
+        addWithoutOverwrite(metaStore, { key: SETTINGS_META_KEY, value: data.settings })
+        metaKeys.add(SETTINGS_META_KEY)
+        result.settingsChanged = true
+      }
+      if (
+        data.preferredExerciseNames !== undefined &&
+        !metaKeys.has(PREFERRED_EXERCISES_META_KEY)
+      ) {
+        addWithoutOverwrite(metaStore, {
+          key: PREFERRED_EXERCISES_META_KEY,
+          value: data.preferredExerciseNames,
+        })
+        metaKeys.add(PREFERRED_EXERCISES_META_KEY)
+        result.preferencesChanged = true
+      }
+    }
+
+    workoutsRequest.onsuccess = () => {
+      existingWorkouts = workoutsRequest.result
+      finishReads()
+    }
+    dailyRequest.onsuccess = () => {
+      existingDaily = dailyRequest.result
+      finishReads()
+    }
+    metaRequest.onsuccess = () => {
+      existingMeta = metaRequest.result
+      finishReads()
+    }
+  })
+}
+
+/** Atomically replace local data while retaining the legacy-migration marker. */
+export async function replaceGuestData(data: GuestDataSnapshot): Promise<GuestRestoreResult> {
+  const db = await readyDatabase()
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction([...STORES], 'readwrite')
+    const workoutStore = transaction.objectStore(WORKOUTS_STORE)
+    const dailyStore = transaction.objectStore(DAILY_STORE)
+    const metaStore = transaction.objectStore(META_STORE)
+
+    transaction.oncomplete = () =>
+      resolve({
+        workoutsAdded: data.workouts.length,
+        workoutsSkipped: 0,
+        dailyAdded: data.dailyMetrics.length,
+        dailySkipped: 0,
+        settingsChanged: true,
+        preferencesChanged: true,
+      })
+    transaction.onabort = () =>
+      reject(transaction.error ?? new Error('Guest data replacement aborted'))
+
+    workoutStore.clear()
+    dailyStore.clear()
+    data.workouts.forEach((workout, order) => {
+      workoutStore.put({ id: workout.id, date: workout.date, order, value: workout })
+    })
+    data.dailyMetrics.forEach((metric) => dailyStore.put(metric))
+    metaStore.put({ key: SETTINGS_META_KEY, value: data.settings })
+    metaStore.put({
+      key: PREFERRED_EXERCISES_META_KEY,
+      value: data.preferredExerciseNames,
+    })
+  })
 }
 
 /** Close and remove the test database between Vitest cases. Not used by screens. */

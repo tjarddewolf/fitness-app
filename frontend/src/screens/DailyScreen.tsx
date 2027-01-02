@@ -44,6 +44,7 @@ export function DailyScreen() {
   const workoutRequestRef = useRef(0)
   const [saved, setSaved] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
 
   useEffect(() => {
     let live = true
@@ -87,10 +88,12 @@ export function DailyScreen() {
   const patch = (p: Partial<DailyMetric>) => {
     setMetric((m) => ({ ...m, ...p }))
     setSaved(false)
+    setSaveError(null)
   }
 
   const handleSave = async () => {
     setSaving(true)
+    setSaveError(null)
     try {
       await api.saveDailyMetric(metric)
       linkedDateRef.current = metric.date
@@ -109,6 +112,8 @@ export function DailyScreen() {
           setWorkoutsError('Check-in saved, but workouts could not be refreshed.')
         }
       }
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'Could not save the check-in.')
     } finally {
       setSaving(false)
     }
@@ -231,6 +236,11 @@ export function DailyScreen() {
             </Button>
             {saved && <span className="text-sm text-emerald-400">✓ Saved</span>}
           </div>
+          {saveError && (
+            <p role="alert" className="px-4 pb-2 text-sm text-rose-400">
+              {saveError}
+            </p>
+          )}
         </Card>
       )}
 

@@ -34,6 +34,8 @@ export interface AuthContextValue {
   token: string | null
   isGuest: boolean
   canAccess: boolean
+  /** True for the production static build with no account/backend features. */
+  staticMode: boolean
   /** Store a JWT and leave guest mode. */
   login: (token: string) => void
   /** Clear token and guest mode (back to the login screen). */
@@ -48,6 +50,7 @@ export const AuthContext = createContext<AuthContextValue>({
   token: null,
   isGuest: false,
   canAccess: false,
+  staticMode: false,
   login: () => {},
   logout: () => {},
   continueAsGuest: () => {},

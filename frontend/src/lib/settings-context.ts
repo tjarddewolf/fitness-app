@@ -8,6 +8,7 @@ export type PreferenceStatus = 'idle' | 'loading' | 'ready' | 'error'
 export interface SettingsContextValue {
   settings: Settings
   saveSettings: (settings: Settings) => Promise<void>
+  reloadSettings: () => Promise<Settings>
   preferredExercises: Exercise[]
   preferencesStatus: PreferenceStatus
   preferencesError: string | null
@@ -19,6 +20,7 @@ export interface SettingsContextValue {
 export const SettingsContext = createContext<SettingsContextValue>({
   settings: DEFAULT_SETTINGS,
   saveSettings: async () => {},
+  reloadSettings: async () => DEFAULT_SETTINGS,
   preferredExercises: [],
   preferencesStatus: 'ready',
   preferencesError: null,

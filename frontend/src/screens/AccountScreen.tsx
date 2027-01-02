@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { ExercisePicker } from '@/components/ExercisePicker'
@@ -6,14 +6,31 @@ import { NumberInput } from '@/components/NumberInput'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import * as api from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { LEGACY_CSV_EXPORT_HEADER } from '@/lib/csv'
 import { MAX_PREFERRED_EXERCISES } from '@/lib/exercises'
 import { daysAgoISO } from '@/lib/progress'
 import { useSettings } from '@/lib/settings-context'
-import type { Exercise, InviteLink, Settings, UserAccount } from '@/lib/types'
+import type {
+  Exercise,
+  GuestDataSnapshot,
+  GuestRestoreMode,
+  GuestRestoreResult,
+  InviteLink,
+  Settings,
+  UserAccount,
+} from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { toISODate } from '@/lib/workout-utils'
 
@@ -28,18 +45,40 @@ const STATUS_CLASS: Record<string, string> = {
   Expired: 'text-rose-400',
 }
 
+function restoreResultMessage(result: GuestRestoreResult, mode: GuestRestoreMode): string {
+  const workouts = `${result.workoutsAdded} workout${result.workoutsAdded === 1 ? '' : 's'}`
+  const checkIns = `${result.dailyAdded} check-in${result.dailyAdded === 1 ? '' : 's'}`
+  const duplicates = result.workoutsSkipped + result.dailySkipped
+  const duplicateText =
+    mode === 'merge' && duplicates > 0
+      ? ` ${duplicates} duplicate${duplicates === 1 ? '' : 's'} skipped; existing data was kept.`
+      : ''
+  const extras =
+    mode === 'replace'
+      ? ' Settings and preferences restored.'
+      : result.settingsChanged || result.preferencesChanged
+        ? ' Missing settings or preferences imported.'
+        : ''
+  return `${mode === 'replace' ? 'Restore complete' : 'Import complete'}: ${workouts} and ${checkIns} added.${duplicateText}${extras}`
+}
+
+function transferErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'The selected file could not be imported.'
+}
+
 export function AccountScreen() {
   // Fixed at mount (lazy initializers keep render pure).
   const [now] = useState(() => new Date())
   const {
     saveSettings,
+    reloadSettings,
     preferredExercises,
     preferencesStatus,
     preferencesError: preferencesLoadError,
     savePreferredExercises,
     reloadPreferredExercises,
   } = useSettings()
-  const { isGuest, logout } = useAuth()
+  const { isGuest, logout, staticMode } = useAuth()
   const navigate = useNavigate()
 
   const [account, setAccount] = useState<UserAccount | null>(null)
@@ -65,6 +104,22 @@ export function AccountScreen() {
   const [scope, setScope] = useState<'range' | 'all'>('range')
   const [from, setFrom] = useState(() => daysAgoISO(90, now)) // default: last 3 months
   const [to, setTo] = useState(() => toISODate(now))
+  const [exportError, setExportError] = useState<string | null>(null)
+
+  // Local backup / restore
+  const jsonFileRef = useRef<HTMLInputElement>(null)
+  const csvFileRef = useRef<HTMLInputElement>(null)
+  const jsonModeRef = useRef<GuestRestoreMode>('merge')
+  const [pendingRestore, setPendingRestore] = useState<{
+    fileName: string
+    text: string
+    snapshot: GuestDataSnapshot
+    mode: GuestRestoreMode
+  } | null>(null)
+  const [transferBusy, setTransferBusy] = useState(false)
+  const [transferMessage, setTransferMessage] = useState<{ ok: boolean; text: string } | null>(
+    null,
+  )
 
   // Invites
   const [newInviteLink, setNewInviteLink] = useState<string | null>(null)
@@ -118,6 +173,7 @@ export function AccountScreen() {
   const patchForm = (p: Partial<Settings>) => {
     setForm((f) => (f ? { ...f, ...p } : f))
     setSettingsSaved(false)
+    setSettingsError(null)
   }
 
   const handleChangePassword = async () => {
@@ -134,8 +190,14 @@ export function AccountScreen() {
 
   const handleSaveSettings = async () => {
     if (!form) return
-    await saveSettings(form)
-    setSettingsSaved(true)
+    setSettingsError(null)
+    setSettingsSaved(false)
+    try {
+      await saveSettings(form)
+      setSettingsSaved(true)
+    } catch (error) {
+      setSettingsError(error instanceof Error ? error.message : 'Could not save settings.')
+    }
   }
 
   const updatePreferences = async (next: Exercise[]) => {
@@ -196,11 +258,111 @@ export function AccountScreen() {
   }
 
   const handleExport = async () => {
-    await api.exportCsv(
-      scope,
-      scope === 'range' ? from : undefined,
-      scope === 'range' ? to : undefined,
-    )
+    setExportError(null)
+    try {
+      await api.exportCsv(
+        scope,
+        scope === 'range' ? from : undefined,
+        scope === 'range' ? to : undefined,
+      )
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : 'Could not export data.')
+    }
+  }
+
+  const handleExportJson = async () => {
+    setTransferBusy(true)
+    setTransferMessage(null)
+    try {
+      await api.exportJsonBackup()
+      setTransferMessage({ ok: true, text: 'JSON backup downloaded.' })
+    } catch (error) {
+      setTransferMessage({ ok: false, text: transferErrorMessage(error) })
+    } finally {
+      setTransferBusy(false)
+    }
+  }
+
+  const chooseJsonRestore = (mode: GuestRestoreMode) => {
+    jsonModeRef.current = mode
+    setTransferMessage(null)
+    jsonFileRef.current?.click()
+  }
+
+  const handleJsonFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.target
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file) return
+    setTransferBusy(true)
+    setTransferMessage(null)
+    try {
+      const text = await file.text()
+      const snapshot = api.parseJsonBackup(text)
+      setPendingRestore({ fileName: file.name, text, snapshot, mode: jsonModeRef.current })
+    } catch (error) {
+      setTransferMessage({ ok: false, text: transferErrorMessage(error) })
+    } finally {
+      setTransferBusy(false)
+    }
+  }
+
+  const handleCsvFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.target
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file) return
+    setTransferBusy(true)
+    setTransferMessage(null)
+    try {
+      const text = await file.text()
+      const firstLine = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/, 1)[0]
+      const legacyWorkout =
+        firstLine === LEGACY_CSV_EXPORT_HEADER && /(?:\r\n|\r|\n)workout,/.test(text)
+      if (legacyWorkout) {
+        const confirmed = window.confirm(
+          'This legacy CSV has no workout or exercise-block IDs. Sessions with the same date and workout name will be grouped, identical duplicate rows collapsed, and existing date/name duplicates skipped. Continue with import?',
+        )
+        if (!confirmed) {
+          setTransferMessage({ ok: true, text: 'Import cancelled; no data changed.' })
+          return
+        }
+      }
+      const result = legacyWorkout
+        ? await api.importCsv(text, { allowLegacy: true })
+        : await api.importCsv(text)
+      setTransferMessage({ ok: true, text: restoreResultMessage(result, 'merge') })
+    } catch (error) {
+      setTransferMessage({ ok: false, text: transferErrorMessage(error) })
+    } finally {
+      setTransferBusy(false)
+    }
+  }
+
+  const confirmRestore = async () => {
+    if (!pendingRestore) return
+    setTransferBusy(true)
+    setTransferMessage(null)
+    try {
+      const result = await api.restoreJsonBackup(pendingRestore.text, pendingRestore.mode)
+      const mode = pendingRestore.mode
+      setPendingRestore(null)
+      setTransferMessage({ ok: true, text: restoreResultMessage(result, mode) })
+      try {
+        const restoredSettings = await reloadSettings()
+        setForm(restoredSettings)
+        reloadPreferredExercises()
+      } catch {
+        setTransferMessage({
+          ok: false,
+          text: 'Data was restored, but the screen could not refresh. Reload the app to continue.',
+        })
+      }
+    } catch (error) {
+      setTransferMessage({ ok: false, text: transferErrorMessage(error) })
+    } finally {
+      setTransferBusy(false)
+    }
   }
 
   const handleLogout = () => {
@@ -232,22 +394,26 @@ export function AccountScreen() {
         <div className="px-4">
           <h2 className="font-medium text-slate-100">Account</h2>
         </div>
-        {isGuest ? (
+        {isGuest || staticMode ? (
           <div className="space-y-2 px-4">
             <Badge variant="secondary" className="bg-[#16243f] text-slate-300">
-              Guest mode
+              {staticMode ? 'Local-only mode' : 'Guest mode'}
             </Badge>
             <p className="text-sm text-slate-400">
-              Your data is stored in this browser only and is not synced to an account.
+              {staticMode
+                ? 'Your data stays in this browser on this device. Use JSON backup to move it; there is no account or automatic sync.'
+                : 'Your data is stored in this browser only and is not synced to an account.'}
             </p>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => navigate('/login')}
-              className="h-8 bg-teal-500 font-semibold text-slate-950 hover:bg-teal-400"
-            >
-              Log in or create account
-            </Button>
+            {!staticMode && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => navigate('/login')}
+                className="h-8 bg-teal-500 font-semibold text-slate-950 hover:bg-teal-400"
+              >
+                Log in or create account
+              </Button>
+            )}
           </div>
         ) : (
           <>
@@ -454,7 +620,7 @@ export function AccountScreen() {
         )}
       </Card>
 
-      {!isGuest && account?.is_admin && (
+      {!staticMode && !isGuest && account?.is_admin && (
         <Card className="gap-3 border-slate-800 bg-[#0f1b33] ring-slate-800">
           <div className="flex items-center justify-between px-4">
             <h2 className="font-medium text-slate-100">Invites</h2>
@@ -566,6 +732,11 @@ export function AccountScreen() {
               </Button>
               {settingsSaved && <span className="text-sm text-emerald-400">✓ Saved</span>}
             </div>
+            {settingsError && (
+              <p role="alert" className="text-sm text-rose-400">
+                {settingsError}
+              </p>
+            )}
             <p className="text-xs text-slate-500">
               Default rest is used by the Log screen; unit conversion across screens is not
               applied yet.
@@ -573,6 +744,96 @@ export function AccountScreen() {
           </div>
         )}
       </Card>
+
+      {(isGuest || staticMode) && (
+        <Card className="gap-3 border-slate-800 bg-[#0f1b33] ring-slate-800">
+          <div className="px-4">
+            <h2 className="font-medium text-slate-100">Backup &amp; restore</h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Move local data between devices manually. JSON is the full-fidelity backup.
+            </p>
+          </div>
+          <div className="space-y-3 px-4">
+            <input
+              ref={jsonFileRef}
+              type="file"
+              accept="application/json,.json"
+              aria-label="JSON backup file"
+              className="hidden"
+              onChange={(event) => void handleJsonFile(event)}
+            />
+            <input
+              ref={csvFileRef}
+              type="file"
+              accept="text/csv,.csv"
+              aria-label="CSV import file"
+              className="hidden"
+              onChange={(event) => void handleCsvFile(event)}
+            />
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                disabled={transferBusy}
+                onClick={() => void handleExportJson()}
+                className="bg-teal-500 font-semibold text-slate-950 hover:bg-teal-400"
+              >
+                ⬇ Download JSON backup
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={transferBusy}
+                onClick={() => csvFileRef.current?.click()}
+                className="border-slate-700 bg-[#16243f] text-slate-200 hover:bg-slate-800"
+              >
+                Import CSV
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={transferBusy}
+                onClick={() => chooseJsonRestore('merge')}
+                className="border-slate-700 bg-[#16243f] text-slate-200 hover:bg-slate-800"
+              >
+                Merge JSON
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={transferBusy}
+                onClick={() => chooseJsonRestore('replace')}
+                className="border-rose-400/50 bg-rose-500/5 text-rose-300 hover:bg-rose-500/10"
+              >
+                Replace from JSON
+              </Button>
+            </div>
+            <p className="text-xs text-slate-500">
+              Merge keeps existing records and skips duplicates. CSV imports workouts and
+              check-ins only; use JSON for settings and preferred exercises.
+            </p>
+            {transferBusy && !pendingRestore && (
+              <p role="status" className="text-sm text-slate-500">
+                Processing…
+              </p>
+            )}
+            {transferMessage && !pendingRestore && (
+              <p
+                role={transferMessage.ok ? 'status' : 'alert'}
+                className={cn(
+                  'text-sm',
+                  transferMessage.ok ? 'text-emerald-400' : 'text-rose-400',
+                )}
+              >
+                {transferMessage.text}
+              </p>
+            )}
+          </div>
+        </Card>
+      )}
 
       <Card className="gap-3 border-slate-800 bg-[#0f1b33] ring-slate-800">
         <div className="px-4">
@@ -630,8 +891,78 @@ export function AccountScreen() {
               ⬇ Export CSV
             </Button>
           </div>
+          {exportError && (
+            <p role="alert" className="text-sm text-rose-400">
+              {exportError}
+            </p>
+          )}
         </div>
       </Card>
+
+      <Dialog
+        open={pendingRestore !== null}
+        onOpenChange={(open) => {
+          if (!open && !transferBusy) setPendingRestore(null)
+        }}
+      >
+        <DialogContent
+          showCloseButton={!transferBusy}
+          className="border-slate-800 bg-[#0f1b33] text-slate-100 ring-slate-800"
+        >
+          <DialogHeader>
+            <DialogTitle>
+              {pendingRestore?.mode === 'replace' ? 'Replace all local data?' : 'Merge this backup?'}
+            </DialogTitle>
+            <DialogDescription className="text-slate-400">
+              {pendingRestore?.mode === 'replace'
+                ? 'This atomically replaces local workouts, check-ins, settings, and preferences. Records absent from the file will be removed.'
+                : 'Existing workout IDs and check-in dates are kept. Missing records, settings, and preferences are imported without overwriting your current data.'}
+            </DialogDescription>
+          </DialogHeader>
+          {pendingRestore && (
+            <div className="rounded-lg border border-slate-800 bg-[#16243f] p-3 text-sm text-slate-300">
+              <p className="truncate font-medium">{pendingRestore.fileName}</p>
+              <p className="mt-1 text-xs text-slate-400">
+                {pendingRestore.snapshot.workouts.length} workouts ·{' '}
+                {pendingRestore.snapshot.dailyMetrics.length} check-ins ·{' '}
+                {pendingRestore.snapshot.preferredExerciseNames.length} preferred exercises
+              </p>
+            </div>
+          )}
+          {pendingRestore && transferMessage && !transferMessage.ok && (
+            <p role="alert" className="text-sm text-rose-400">
+              {transferMessage.text}
+            </p>
+          )}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={transferBusy}
+              onClick={() => setPendingRestore(null)}
+              className="border-slate-700 bg-[#16243f] text-slate-200 hover:bg-slate-800"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={transferBusy}
+              onClick={() => void confirmRestore()}
+              className={cn(
+                pendingRestore?.mode === 'replace'
+                  ? 'bg-rose-500 font-semibold text-white hover:bg-rose-400'
+                  : 'bg-teal-500 font-semibold text-slate-950 hover:bg-teal-400',
+              )}
+            >
+              {transferBusy
+                ? 'Restoring…'
+                : pendingRestore?.mode === 'replace'
+                  ? 'Replace everything'
+                  : 'Merge backup'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

@@ -2,7 +2,8 @@ import type { ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AppShell } from '@/components/AppShell'
 import { useAuth } from '@/lib/auth'
-import { AuthProvider } from '@/lib/auth-provider'
+import { AuthProvider, StaticAuthProvider } from '@/lib/auth-provider'
+import { STATIC_MODE } from '@/lib/runtime'
 import { SettingsProvider } from '@/lib/settings'
 import { AccountScreen } from '@/screens/AccountScreen'
 import { DailyScreen } from '@/screens/DailyScreen'
@@ -22,6 +23,7 @@ export function AppRoutes() {
         <Route path="daily" element={<DailyScreen />} />
         <Route path="progress" element={<ProgressScreen />} />
         <Route path="account" element={<AccountScreen />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
   )
@@ -32,7 +34,20 @@ function Guard({ children }: { children: ReactNode }) {
   return canAccess ? <>{children}</> : <Navigate to="/login" replace />
 }
 
+export function StaticApp() {
+  return (
+    <BrowserRouter>
+      <StaticAuthProvider>
+        <SettingsProvider>
+          <AppRoutes />
+        </SettingsProvider>
+      </StaticAuthProvider>
+    </BrowserRouter>
+  )
+}
+
 export default function App() {
+  if (STATIC_MODE) return <StaticApp />
   return (
     <BrowserRouter>
       <AuthProvider>

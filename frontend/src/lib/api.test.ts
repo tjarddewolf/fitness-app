@@ -121,6 +121,62 @@ describe('guest mode (no token)', () => {
     expect(await api.getLastSet('unknown')).toBeNull()
   })
 
+  it('uses the newest same-day session for history and prefill and preserves metadata', async () => {
+    const older = makeWorkout({
+      name: 'Older session',
+      startedAt: new Date(2026, 1, 14, 9, 0),
+      notes: 'older notes',
+    })
+    const newer = makeWorkout({
+      name: 'Newer session',
+      startedAt: new Date(2026, 1, 14, 18, 0),
+      notes: 'newer notes',
+      exercises: [
+        {
+          id: 'we-new',
+          exercise: EXERCISE,
+          sets: [{ id: 's-new', reps: 6, weight_kg: 85, rir: null, rest_s: 90 }],
+          done: false,
+          collapsed: false,
+        },
+      ],
+    })
+    await api.saveWorkout(older)
+    await api.saveWorkout(newer)
+
+    const list = await api.listWorkouts()
+    expect(list.map((workout) => workout.name)).toEqual(['Newer session', 'Older session'])
+    expect(list[0]).toMatchObject({
+      notes: 'newer notes',
+      startedAt: newer.startedAt.toISOString(),
+      durationS: expect.any(Number),
+    })
+    expect(await api.getLastSet('ex1')).toEqual({ reps: 6, weight_kg: 85 })
+  })
+
+  it('rejects invalid guest writes without persisting them', async () => {
+    await expect(
+      api.saveSettings({ units: 'kg', defaultRestS: -1, weeklyGoal: 3 }),
+    ).rejects.toThrow(/at least 0/)
+    await expect(
+      api.saveDailyMetric({
+        date: '2026-02-14',
+        bodyweight_kg: null,
+        sleep_h: null,
+        calories: null,
+        protein_g: null,
+        recovery: 6,
+        notes: '',
+      }),
+    ).rejects.toThrow(/at most 5/)
+    const invalid = makeWorkout()
+    invalid.exercises[0].sets[0].reps = -1
+    await expect(api.saveWorkout(invalid)).rejects.toThrow(/at least 0/)
+
+    expect(await api.listWorkouts()).toEqual([])
+    expect(await api.getSettings()).toEqual({ units: 'kg', defaultRestS: 90, weeklyGoal: 3 })
+  })
+
   it('round-trips daily metrics and settings through IndexedDB', async () => {
     expect(await api.getDailyMetric('2026-02-14')).toBeNull()
     await api.saveDailyMetric({

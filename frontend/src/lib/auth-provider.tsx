@@ -5,6 +5,7 @@ import {
   isGuestMode,
   setGuestMode,
   storeToken,
+  type AuthContextValue,
 } from './auth'
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -38,6 +39,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         token,
         isGuest: guest,
         canAccess: token !== null || guest,
+        staticMode: false,
         login,
         logout,
         continueAsGuest,
@@ -46,4 +48,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       {children}
     </AuthContext.Provider>
   )
+}
+
+const STATIC_AUTH_VALUE: AuthContextValue = {
+  token: null,
+  isGuest: true,
+  canAccess: true,
+  staticMode: true,
+  login: () => {},
+  logout: () => {},
+  continueAsGuest: () => {},
+}
+
+/** Production static mode: always local, with no account or route guard. */
+export function StaticAuthProvider({ children }: { children: ReactNode }) {
+  return <AuthContext.Provider value={STATIC_AUTH_VALUE}>{children}</AuthContext.Provider>
 }

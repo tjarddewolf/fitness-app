@@ -1,8 +1,19 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import App, { AppRoutes } from './App'
+
+function jsonResponse(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 function renderAt(route: string) {
   return render(
@@ -83,10 +94,27 @@ describe('auth guard (App)', () => {
     expect(screen.getByLabelText('Workout name')).toBeInTheDocument()
   })
 
-  it('lets a stored token into the app', () => {
+  it('lets a stored token into the app', async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/exercises')) {
+        return Promise.resolve(jsonResponse({ total: 0, page: 1, page_size: 200, items: [] }))
+      }
+      if (url === '/api/auth/me/settings') {
+        return Promise.resolve(
+          jsonResponse({ units: 'kg', default_rest_s: 90, weekly_goal: 3 }),
+        )
+      }
+      if (url === '/api/auth/me/preferred-exercises') {
+        return Promise.resolve(jsonResponse([]))
+      }
+      return Promise.reject(new Error(`Unexpected fetch in App test: ${url}`))
+    })
+    vi.stubGlobal('fetch', fetchMock)
     localStorage.setItem('fitboii_token', 'tok')
     window.history.pushState({}, '', '/')
     render(<App />)
     expect(screen.getByLabelText('Workout name')).toBeInTheDocument()
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
   })
 })

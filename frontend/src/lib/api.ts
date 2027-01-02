@@ -1,7 +1,8 @@
 /**
  * API layer — single wiring point for all screens.
  *
- * Two modes, chosen per call by the presence of a JWT (see auth.ts):
+ * Development chooses a mode per call by the presence of a JWT; production
+ * static builds always use guest mode:
  * - Guest mode (no token): data persists in IndexedDB, with a one-time import
  *   from the legacy fitboii_guest_* localStorage keys. The full exercise catalog
  *   is bundled in a lazy-loaded chunk so guest mode works offline without making
@@ -26,10 +27,24 @@ import {
   putGuestSettings,
   putGuestWorkout,
 } from './guest-storage'
+import { STATIC_MODE } from './runtime'
 import { DEFAULT_SETTINGS } from './settings-context'
+import {
+  createGuestBackup,
+  importGuestCsv,
+  parseGuestBackup,
+  restoreGuestBackup,
+  validateDailyMetricData,
+  validatePreferredNamesData,
+  validateSettingsData,
+  validateWorkoutData,
+} from './transfer'
 import type {
   DailyMetric,
   Exercise,
+  GuestDataSnapshot,
+  GuestRestoreMode,
+  GuestRestoreResult,
   HistoryWorkout,
   InviteLink,
   LastSet,
@@ -130,7 +145,14 @@ function authHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
 
+function requireBackend(): void {
+  if (STATIC_MODE) {
+    throw new ApiError(400, 'Backend requests are disabled in static mode.')
+  }
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  requireBackend()
   const res = await fetch(path, {
     ...init,
     headers: {
@@ -160,7 +182,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 function authed(): boolean {
-  return getToken() !== null
+  // Production static builds never call the backend, even if an old JWT from
+  // the hybrid version is still present in localStorage.
+  return !STATIC_MODE && getToken() !== null
 }
 
 // ---------- guest storage (IndexedDB) ----------
@@ -173,6 +197,17 @@ async function guestWorkouts(): Promise<HistoryWorkout[]> {
     // Guest check-ins are keyed by date, so that date is their local link id.
     dailyMetricId: dailyDates.has(workout.date) ? workout.date : null,
   }))
+}
+
+async function guestWorkoutsByRecency(): Promise<HistoryWorkout[]> {
+  const workouts = await guestWorkouts()
+  return workouts
+    .map((workout, index) => ({ workout, index }))
+    .sort(
+      (a, b) =>
+        b.workout.date.localeCompare(a.workout.date) || b.index - a.index,
+    )
+    .map(({ workout }) => workout)
 }
 
 // ---------- mappings ----------
@@ -204,6 +239,9 @@ function apiWorkoutToHistory(w: ApiWorkoutOut): HistoryWorkout {
     name: w.name,
     date: w.log_date,
     dailyMetricId: w.daily_metric_id ?? null,
+    notes: w.notes,
+    startedAt: w.started_at,
+    durationS: w.duration_s,
     exercises: w.exercises.map((e) => ({
       id: e.id,
       exercise: e.exercise,
@@ -224,6 +262,9 @@ function workoutToHistory(workout: Workout): HistoryWorkout {
     name: workout.name,
     date: toISODate(workout.startedAt),
     dailyMetricId: null,
+    notes: workout.notes,
+    startedAt: workout.startedAt.toISOString(),
+    durationS: Math.max(0, Math.floor((Date.now() - workout.startedAt.getTime()) / 1000)),
     exercises: workout.exercises.map((we) => ({
       id: we.id,
       exercise: we.exercise,
@@ -292,7 +333,7 @@ export async function listExercises(): Promise<Exercise[]> {
 
 export async function saveWorkout(workout: Workout): Promise<void> {
   if (!authed()) {
-    await putGuestWorkout(workoutToHistory(workout))
+    await putGuestWorkout(validateWorkoutData(workoutToHistory(workout)))
     return
   }
   await request('/api/workouts', { method: 'POST', body: JSON.stringify(workoutToApi(workout)) })
@@ -303,9 +344,9 @@ export async function listWorkouts(opts?: {
   to?: string
 }): Promise<HistoryWorkout[]> {
   if (!authed()) {
-    return (await guestWorkouts())
-      .filter((w) => inRange(w.date, opts?.from, opts?.to))
-      .sort((a, b) => b.date.localeCompare(a.date))
+    return (await guestWorkoutsByRecency()).filter((w) =>
+      inRange(w.date, opts?.from, opts?.to),
+    )
   }
   const params = new URLSearchParams()
   if (opts?.from) params.set('from_date', opts.from)
@@ -324,7 +365,7 @@ export async function deleteWorkout(workoutId: string): Promise<void> {
 
 export async function getLastSet(exerciseId: string): Promise<LastSet | null> {
   if (!authed()) {
-    const workouts = [...(await guestWorkouts())].sort((a, b) => b.date.localeCompare(a.date))
+    const workouts = await guestWorkoutsByRecency()
     for (const w of workouts) {
       const entry = w.exercises.find((e) => e.exercise.id === exerciseId && e.sets.length > 0)
       if (entry) {
@@ -358,7 +399,7 @@ export async function getDailyMetric(date: string): Promise<DailyMetric | null> 
 
 export async function saveDailyMetric(metric: DailyMetric): Promise<void> {
   if (!authed()) {
-    await putGuestDailyMetric(metric)
+    await putGuestDailyMetric(validateDailyMetricData(metric))
     return
   }
   const { date, ...body } = metric
@@ -386,7 +427,7 @@ export async function getSettings(): Promise<Settings> {
 
 export async function saveSettings(settings: Settings): Promise<void> {
   if (!authed()) {
-    await putGuestSettings(settings)
+    await putGuestSettings(validateSettingsData(settings))
     return
   }
   await request('/api/auth/me/settings', {
@@ -429,7 +470,8 @@ export async function savePreferredExercises(exercises: Exercise[]): Promise<Exe
     throw new ApiError(422, `You can choose up to ${MAX_PREFERRED_EXERCISES} preferred exercises.`)
   }
   if (!authed()) {
-    await putGuestPreferredExerciseNames(exercises.map((exercise) => exercise.name))
+    const names = validatePreferredNamesData(exercises.map((exercise) => exercise.name))
+    await putGuestPreferredExerciseNames(names)
     return exercises
   }
   return request<Exercise[]>('/api/auth/me/preferred-exercises', {
@@ -481,7 +523,9 @@ export async function exportCsv(
     const metrics = (await listGuestDailyMetrics()).filter((m) =>
       scope === 'all' ? true : inRange(m.date, from, to),
     )
-    downloadCsv('fitboii-export.csv', buildExportCsv(workouts, metrics))
+    const validWorkouts = workouts.map((workout) => validateWorkoutData(workout))
+    const validMetrics = metrics.map((metric) => validateDailyMetricData(metric))
+    downloadCsv('fitboii-export.csv', buildExportCsv(validWorkouts, validMetrics))
     return
   }
   const params = new URLSearchParams({ scope })
@@ -489,6 +533,7 @@ export async function exportCsv(
     if (from) params.set('from', from)
     if (to) params.set('to', to)
   }
+  requireBackend()
   const res = await fetch(`/api/export?${params.toString()}`, { headers: authHeaders() })
   if (res.status === 401) {
     storeToken(null)
@@ -497,4 +542,43 @@ export async function exportCsv(
   }
   if (!res.ok) throw new ApiError(res.status, 'Export failed')
   downloadBlob('fitboii-export.csv', await res.blob())
+}
+
+// ---------- local backup / restore ----------
+
+function requireLocalMode(): void {
+  if (authed()) {
+    throw new ApiError(400, 'Backup and restore are available in local guest mode only.')
+  }
+}
+
+export function parseJsonBackup(text: string): GuestDataSnapshot {
+  requireLocalMode()
+  return parseGuestBackup(text)
+}
+
+export async function exportJsonBackup(): Promise<void> {
+  requireLocalMode()
+  const backup = await createGuestBackup()
+  const blob = new Blob([JSON.stringify(backup, null, 2)], {
+    type: 'application/json;charset=utf-8',
+  })
+  downloadBlob(`fitboii-backup-${backup.exportedAt.slice(0, 10)}.json`, blob)
+}
+
+export async function restoreJsonBackup(
+  text: string,
+  mode: GuestRestoreMode,
+): Promise<GuestRestoreResult> {
+  requireLocalMode()
+  return restoreGuestBackup(text, mode)
+}
+
+export async function importCsv(
+  text: string,
+  options: { allowLegacy?: boolean } = {},
+): Promise<GuestRestoreResult> {
+  requireLocalMode()
+  const catalog = await listExercises()
+  return importGuestCsv(text, catalog, options)
 }
